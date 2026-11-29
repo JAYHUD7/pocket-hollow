@@ -490,7 +490,7 @@ public class LauncherActivity extends Activity {
     int pMid = p0 + ((p1 - p0) * 55) / 100;
     File tmpZip = new File(getCacheDir(), "hd_textures_dl.zip");
     if (tmpZip.exists()) tmpZip.delete();
-    String urlStr = "https://github.comJAYHUD7/pocket-hollow/issues";
+    String urlStr = "https://://github.com/pocket-hollow/issues";
     java.net.HttpURLConnection conn = null;
     for (int hop = 0; hop < 8; hop++) {
       java.net.URL u = new java.net.URL(urlStr);
@@ -572,16 +572,23 @@ public class LauncherActivity extends Activity {
   }
   void openBugReport() {
     try {
-      startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.comJAYHUD7/pocket-hollow/issues")));
+      startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/JAYHUD7/pocket-hollow")));
     } catch (Throwable t) {
-      Toast.makeText(this, "https://github.comJAYHUD7/pocket-hollow/issues", Toast.LENGTH_LONG).show();
+      Toast.makeText(this, "https://github.com/JAYHUD7/pocket-hollow", Toast.LENGTH_LONG).show();
     }
   }
   void openDonate() {
+    String url = "https://cash.app" + "/" + (char)36 + "SavageJay0797";
     try {
-      startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://cash.app/$SavageJay0797")));
-    } catch (Throwable t) {
-      Toast.makeText(this, "Cash App: $SavageJay0797", Toast.LENGTH_LONG).show();
+      Intent appIntent = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url));
+      appIntent.setPackage("com.squareup.cash");
+      startActivity(appIntent);
+    } catch (Throwable ignored) {
+      try {
+        startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)));
+      } catch (Throwable t) {
+        Toast.makeText(this, "Cash App: \u0024SavageJay0797", Toast.LENGTH_LONG).show();
+      }
     }
   }
 

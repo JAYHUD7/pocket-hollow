@@ -283,7 +283,7 @@ public class FoxhollowActivity extends BorealisActivity { public static native l
     FrameLayout root = new FrameLayout(this); root.setBackgroundColor(0x99020710); root.setOnClickListener(v -> dlg.dismiss()); LinearLayout card = new LinearLayout(this); card.setClickable(true); card.setOrientation(LinearLayout.VERTICAL); card.setBackground(pdaFrameBg(d)); card.setPadding(Math.round(20f*d), Math.round(14f*d), Math.round(20f*d), Math.round(14f*d));
     LinearLayout hdr = new LinearLayout(this); hdr.setOrientation(LinearLayout.HORIZONTAL); hdr.setGravity(Gravity.CENTER_VERTICAL);
     TextView title = new TextView(this); title.setText("EXTRA OPTIONS  //  PDA"); title.setTextColor(0xFF7DD3FC); title.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f); title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
-    TextView ver = new TextView(this); ver.setText(""); ver.setTextColor(0xFFFACC15); ver.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); ver.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f); TextView closeBtn = new TextView(this); closeBtn.setText("\u2715 CLOSE"); closeBtn.setTextColor(0xFFF87171); closeBtn.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); closeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f); closeBtn.setPadding(Math.round(9f*d), Math.round(4f*d), Math.round(9f*d), Math.round(4f*d)); GradientDrawable cbg = new GradientDrawable(); cbg.setColor(0x663B0A14); cbg.setCornerRadius(4f*d); cbg.setStroke(Math.max(1, Math.round(d)), 0xFFF87171); closeBtn.setBackground(cbg); closeBtn.setOnClickListener(v -> dlg.dismiss()); hdr.addView(title); hdr.addView(ver); hdr.addView(closeBtn); card.addView(hdr);
+    TextView ver = new TextView(this); ver.setText(""); ver.setTextColor(0xFFFACC15); ver.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); ver.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f); TextView closeBtn = new TextView(this); closeBtn.setFocusable(false); closeBtn.setText("\u2715 CLOSE"); closeBtn.setTextColor(0xFFF87171); closeBtn.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); closeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f); closeBtn.setPadding(Math.round(9f*d), Math.round(4f*d), Math.round(9f*d), Math.round(4f*d)); GradientDrawable cbg = new GradientDrawable(); cbg.setColor(0x663B0A14); cbg.setCornerRadius(4f*d); cbg.setStroke(Math.max(1, Math.round(d)), 0xFFF87171); closeBtn.setBackground(cbg); closeBtn.setOnClickListener(v -> dlg.dismiss()); hdr.addView(title); hdr.addView(ver); hdr.addView(closeBtn); card.addView(hdr);
     LinearLayout tabBar = new LinearLayout(this); tabBar.setOrientation(LinearLayout.HORIZONTAL); tabBar.setGravity(Gravity.CENTER_VERTICAL); LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(-1, -2); tbLp.topMargin = Math.round(8f*d); tbLp.bottomMargin = Math.round(8f*d);
     TextView lHint = new TextView(this); lHint.setText("[L]"); lHint.setTextColor(0xFF38BDF8); lHint.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); lHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f); tabBar.addView(lHint);
     final TextView[] tabViews = (TextView[]) java.lang.reflect.Array.newInstance(TextView.class, 3); final LinearLayout list = new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL); final Runnable[] rebuild = new Runnable[]{null};
@@ -300,7 +300,7 @@ public class FoxhollowActivity extends BorealisActivity { public static native l
       for (int t = 0; t < 3; t++) { TextView tv = (TextView) java.lang.reflect.Array.get(tabViews, t); boolean act = (t == ct); tv.setTextColor(act ? 0xFF04101C : 0xFF93C5FD); GradientDrawable g = new GradientDrawable(); g.setColor(act ? 0xFF38BDF8 : 0x440B1F36); g.setCornerRadius(3f*d); g.setStroke(Math.max(1, Math.round(d)), act ? 0xFFFACC15 : 0x5538BDF8); tv.setBackground(g); }
       list.removeAllViews(); int[] idxs = (int[]) java.lang.reflect.Array.get(tabIdx, ct);
       for (int j = 0; j < java.lang.reflect.Array.getLength(idxs); j++) {
-        final int idx = java.lang.reflect.Array.getInt(idxs, j); LinearLayout row = new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(Gravity.CENTER_VERTICAL); row.setFocusable(true); row.setClickable(true); row.setBackground(amRowBg(d));
+        final int idx = java.lang.reflect.Array.getInt(idxs, j); LinearLayout row = new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(Gravity.CENTER_VERTICAL); row.setFocusable(true); row.setFocusableInTouchMode(true); row.setClickable(true); row.setBackground(amRowBg(d));
         row.setPadding(Math.round(12f*d), Math.round(9f*d), Math.round(12f*d), Math.round(9f*d)); LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2); rlp.bottomMargin = Math.round(6f*d);
         TextView lk = new TextView(this); lk.setText((String) java.lang.reflect.Array.get(labels, idx)); lk.setTextColor(0xFFE0F2FE); lk.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); lk.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f); lk.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
         final TextView tv = new TextView(this); tv.setTextColor(0xFFFACC15); tv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
@@ -316,12 +316,17 @@ public class FoxhollowActivity extends BorealisActivity { public static native l
     root.addView(card, new FrameLayout.LayoutParams(maxW, maxH, Gravity.CENTER)); dlg.setContentView(root, new ViewGroup.LayoutParams(-1, -1));
     dlg.setOnKeyListener((dIf, kc, ev) -> {
       if (ev.getAction() == KeyEvent.ACTION_DOWN) {
+        if ((kc == KeyEvent.KEYCODE_DPAD_DOWN || kc == KeyEvent.KEYCODE_DPAD_UP) && list.getChildCount() > 0) {
+          View cf = dlg.getCurrentFocus();
+          if (cf == null || cf.getParent() != list) { list.getChildAt(0).requestFocus(); return true; }
+        }
         if (kc == KeyEvent.KEYCODE_BUTTON_B || kc == KeyEvent.KEYCODE_BACK) { dlg.dismiss(); return true; }
         if (kc == KeyEvent.KEYCODE_BUTTON_L1) { java.lang.reflect.Array.setInt(curTab, 0, (java.lang.reflect.Array.getInt(curTab, 0) + 2) % 3); ((Runnable) java.lang.reflect.Array.get(rebuild, 0)).run(); return true; }
         if (kc == KeyEvent.KEYCODE_BUTTON_R1) { java.lang.reflect.Array.setInt(curTab, 0, (java.lang.reflect.Array.getInt(curTab, 0) + 1) % 3); ((Runnable) java.lang.reflect.Array.get(rebuild, 0)).run(); return true; }
         if (kc == KeyEvent.KEYCODE_BUTTON_X) { SharedPreferences.Editor ed = getSharedPreferences("foxhollow_pocket_prefs_v11", MODE_PRIVATE).edit(); for (int k = 0; k < 12; k++) { java.lang.reflect.Array.setInt(amVals, k, 0); ed.putInt("am_" + k, 0); } ed.apply(); writeAmethystCfg(); ((Runnable) java.lang.reflect.Array.get(rebuild, 0)).run(); return true; }
       } return false;
     });
+    dlg.setOnShowListener(dIf -> { if (list.getChildCount() > 0) { View first = list.getChildAt(0); first.requestFocusFromTouch(); first.requestFocus(); } });
     dlg.show();
   }
 }

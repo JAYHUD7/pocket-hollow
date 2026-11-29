@@ -527,7 +527,7 @@ void modelLightStruct_setSpecularAttenuation(ModelLightStruct* obj, f32 scale, f
     obj->specularAttenuationScale = scale;
     obj->specularBrightness = brightness;
     atten = obj->specularAttenuationScale / 2.0f;
-    GXInitLightAttn(&obj->specularLightObj, 0.0f, 0.0f, 1.0f, atten, 0.0f, (1.0f - atten) < 0.0f ? 0.0f : (1.0f - atten));
+    GXInitLightAttn(&obj->specularLightObj, 0.0f, 0.0f, 1.0f, atten, 0.0f, (1.0f - atten) <= 0.0f ? 0.0008f : (1.0f - atten));
 }
 
 void modelLightStruct_setSpecularTargetColor(ModelLightStruct* p, u8 r, u8 g, u8 b, u8 a)
@@ -705,8 +705,6 @@ void modelLightStruct_setEnabled(ModelLightStruct* light, u8 enabled, f32 durati
 
 void modelLightStruct_setDistanceAttenuation(ModelLightStruct* light, f32 near, f32 far)
 {
-    near *= 1.5f;
-    far *= 1.5f;
     light->attenuationNear = near;
     light->attenuationFar = far;
     GXInitLightDistAttn(&light->diffuseLightObj, light->attenuationNear, 0.75f, GX_DA_MEDIUM);
@@ -916,7 +914,7 @@ ModelLightStruct* objAllocLight(void* owner)
     light->specularAttenuationScale = 4.0f;
     light->specularBrightness = 255.0f;
     atten = light->specularAttenuationScale / 2.0f;
-    GXInitLightAttn(&light->specularLightObj, 0.0f, 0.0f, 1.0f, atten, 0.0f, (1.0f - atten) < 0.0f ? 0.0f : (1.0f - atten));
+    GXInitLightAttn(&light->specularLightObj, 0.0f, 0.0f, 1.0f, atten, 0.0f, (1.0f - atten) <= 0.0f ? 0.0008f : (1.0f - atten));
     modelLightStruct_startColorFade(light, 0, 0);
     light->diffuseFadeTargetColor[0] = 0xff;
     light->diffuseFadeTargetColor[1] = 0xff;

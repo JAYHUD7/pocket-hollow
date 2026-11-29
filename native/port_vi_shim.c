@@ -1,3 +1,4 @@
+#include <time.h>
 #include <dolphin/types.h>
 #include <dolphin/vi.h>
 #include <aurora/aurora.h>
@@ -59,8 +60,17 @@ static void wait_for_retrace_deadline(void) {
 
   const Uint64 deadline = sNextRetraceNs;
   sNextRetraceNs += periodNs;
-  if (now < deadline) {
-    SDL_DelayPrecise(deadline - now);
+  while (now < deadline) {
+    Uint64 rem = deadline - now;
+    if (rem > 2500000ULL) {
+      struct timespec ts = { 0, 1000000L };
+      nanosleep(&ts, NULL);
+    } else {
+#if defined(__aarch64__)
+      __asm__ __volatile__("yield" ::: "memory");
+#endif
+    }
+    now = SDL_GetTicksNS();
   }
 }
 

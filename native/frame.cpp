@@ -1,3 +1,6 @@
+#ifdef __ANDROID__
+#include <sys/prctl.h>
+#endif
 #include "frame.hpp"
 
 #include "depth_peek.hpp"
@@ -731,6 +734,9 @@ void after_present() noexcept {
 
     static int s_limit = -1;
     if (s_limit < 0) {
+#ifdef __ANDROID__
+      prctl(PR_SET_TIMERSLACK, 1, 0, 0, 0);
+#endif
       const char* envLim = std::getenv("FOXHOLLOW_FRAME_LIMIT");
       s_limit = (envLim && envLim[0]) ? std::atoi(envLim) : 60;
       if (s_limit < 0) s_limit = 60;
@@ -747,7 +753,7 @@ void after_present() noexcept {
         s_fhTarget += period;
         while (PresentClock::now() < deadline) {
           const auto rem = deadline - PresentClock::now();
-          if (rem > std::chrono::microseconds(1500)) {
+          if (rem > std::chrono::microseconds(2500)) {
             struct timespec ts{0, 1000000L}; // 1ms sleep via nanosleep
             nanosleep(&ts, nullptr);
           } else {
@@ -760,10 +766,19 @@ void after_present() noexcept {
       }
     }
 
-    if (s_fhPrev.time_since_epoch().count() > 0) {
-      auto us = std::chrono::duration_cast<std::chrono::microseconds>(cur - s_fhPrev).count();
-      if (us > 0 && us < 2000000) {
-        s_fhLastUs.store(static_cast<uint32_t>(us), std::memory_order_relaxed);
+    static PresentClock::time_point s_winStart{};
+    static uint32_t s_winFrames = 0;
+    if (s_winStart.time_since_epoch().count() == 0) {
+      s_winStart = cur;
+    } else {
+      s_winFrames++;
+      if (s_winFrames >= 15) {
+        auto winUs = std::chrono::duration_cast<std::chrono::microseconds>(cur - s_winStart).count();
+        if (winUs > 0 && winUs < 30000000) {
+          s_fhLastUs.store(static_cast<uint32_t>(winUs / s_winFrames), std::memory_order_relaxed);
+        }
+        s_winStart = cur;
+        s_winFrames = 0;
       }
     }
     s_fhPrev = cur;

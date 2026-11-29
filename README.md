@@ -1,21 +1,10 @@
-﻿# Pocket-Hollow (Android ARM64)
+# Pocket-Hollow v1.5 — Open Source Files
 
-An unofficial Android ARM64 port and controller-first mobile launcher for **Foxhollow**, built for Android gaming handhelds and modern Snapdragon, MediaTek Dimensity, Google Tensor, and Samsung Exynos devices.
+This directory contains the complete Android launcher/activity sources and all modified native C/C++ port files for **Pocket-Hollow v1.5**.
 
-## Quick Setup
-1. Download **`pocket-hollow.apk`** from the [Releases](https://github.com) page and install it on your Android device.
-2. Open **Pocket-Hollow** and allow **All files access** so the launcher can read your game folder (`/storage/emulated/0/pocket-hollow`).
-3. Tap **Select ISO** and choose your own legal **`game.iso`** backup (USA v1.0 or v1.1).
-4. *(Optional)* Customize resolution scale, aspect ratio, mods (**HD Texture Pack (4x)**, **Water Reflections**, **Hold-A Auto-Mash**), or telemetry overlays, then press **LAUNCH GAME**.
-
-## Hardware & Driver Support
-* **Auto (Recommended) Driver Mode:** Automatically pairs Snapdragon (Adreno 6xx/740/750 â†’ Turnip; Adreno 710â€“735/8xx â†’ System Vulkan), MediaTek Dimensity / Google Tensor (Mali / Immortalis â†’ System Vulkan), and Samsung Exynos (Xclipse â†’ System Vulkan) with silent fallback protection.
-* **Custom Drivers:** Supports importing custom `.zip` Mesa Turnip / Adreno Vulkan drivers from the launcher.
-
-## Legal Disclaimer
-This repository contains only open-source Android launcher and engine modifications. **No copyrighted game assets, ROMs, or ISO files are included or distributed.** You must supply your own legally obtained game backup.
-
-## Requirements
-- Unmodified **USA (GSAE01)** *Star Fox Adventures* ISO/RVZ (Europe GSAP01 PAL and Japan GSAJ01 ISOs are not supported).
-
-
+## Contents
+* `android/` — Complete Android Gradle project configuration, `AndroidManifest.xml`, `res/`, and `java/` sources (`LauncherActivity.java`, `FoxhollowActivity.java`, etc.).
+* `native/` — All modified C/C++/header and `CMakeLists.txt` files across `port/`, `game/src/`, `extern/aurora/`, and `src/`, including:
+  * **Extra Options PDA Menu & Live Config:** `foxhollow_config.h`, `foxhollow_config.c`, `foxhollow_mods.cpp`, `foxhollow_splash.cpp`, `foxhollow_gallery_ui.cpp`, `foxhollow_autosave.c`
+  * **Camera, FOV, Aim & Gameplay Fixes:** `camera.c`, `camcontrol.c`, `player.c`, `tricky.c`, `666_ARWArwing/ARWArwing.c`, `66/66.c`, `68/68.c`
+  * **Vulkan / Aurora Renderer, Texture Pack & Audio Shims:** `gpu.cpp`, `frame.cpp`, `pipeline_cache.cpp`, `texture.cpp`, `texture_replacement.cpp`, `regs.cpp`, `vi_shim.c`, `ai_shim.c`, `musyx_output.c`, `dvd.cpp`, `pad.cpp`

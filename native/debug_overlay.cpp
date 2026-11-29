@@ -1,3 +1,4 @@
+#include "foxhollow_config.h"
 #include <aurora/gfx.h>
 #include <aurora/imgui.h>
 #include <SDL3/SDL.h>
@@ -458,9 +459,8 @@ extern "C" void fhDebugOverlayDraw(void) {
     int keyCount;
     const bool* keys = SDL_GetKeyboardState(&keyCount);
     const bool toggleKeyDown = keyCount > SDL_SCANCODE_COMMA && keys[SDL_SCANCODE_COMMA];
-    if (toggleKeyDown && !sToggleKeyWasDown && !fhKeyboardCaptured()) {
-        sVisible = !sVisible;
-    }
+    if (toggleKeyDown && !sToggleKeyWasDown && !fhKeyboardCaptured()) { sVisible = !sVisible; }
+    { static int sLastDbg = 0; int dNow = fhConfigDebugOverlay(); if (dNow != sLastDbg) { sLastDbg = dNow; sVisible = (dNow != 0); } }
     sToggleKeyWasDown = toggleKeyDown;
 
     return;

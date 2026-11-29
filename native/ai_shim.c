@@ -1,3 +1,4 @@
+#include "foxhollow_config.h"
 #include <dolphin/ai.h>
 #include <dolphin/dvd.h>
 #include <SDL3/SDL.h>
@@ -60,6 +61,7 @@ static void aiUpdateMuteToggle(void) {
   const bool* keys = SDL_GetKeyboardState(&keyCount);
   u32 muteKeyDown = keyCount > SDL_SCANCODE_M && keys[SDL_SCANCODE_M];
 
+  { static int sLastMute = 0; int mNow = fhConfigAudioMuted(); if (mNow != sLastMute) { sLastMute = mNow; sMuted = mNow; } }
   if (muteKeyDown != 0 && sMuteKeyWasDown == 0 && !fhKeyboardCaptured()) {
     aiSetMuted(sMuted == 0);
   }

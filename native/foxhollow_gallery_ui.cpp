@@ -1,3 +1,4 @@
+extern "C" int fhConfigGalleryOpen(void);
 #include <aurora/imgui.h>
 #include <SDL3/SDL.h>
 
@@ -254,9 +255,8 @@ extern "C" void fhGalleryDrawOverlay(void) {
   int keyCount = 0;
   const bool* keys = SDL_GetKeyboardState(&keyCount);
   const bool toggleKeyDown = keys != nullptr && keyCount > SDL_SCANCODE_G && keys[SDL_SCANCODE_G];
-  if (toggleKeyDown && !sToggleKeyWasDown) {
-    sVisible = !sVisible;
-  }
+  if (toggleKeyDown && !sToggleKeyWasDown) { sVisible = !sVisible; }
+  { static int sLastGal = 0; int gNow = fhConfigGalleryOpen(); if (gNow != sLastGal) { sLastGal = gNow; sVisible = (gNow != 0); } }
   sToggleKeyWasDown = toggleKeyDown;
 
   FhGalleryStatus status;

@@ -221,3 +221,41 @@ const char* fhConfigCachePath(void) {
   load();
   return sHasCachePath ? sCachePath : NULL;
 }
+
+#include <stdio.h>
+static int sAmCfg[12];
+static unsigned int sAmPollTick;
+void fhConfigPollLive(void) {
+  load();
+  if ((sAmPollTick++ & 15u) != 0u) return;
+  if (!sHasUserPath) return;
+  char p[1100];
+  snprintf(p, sizeof(p), "%s/amethyst_live.cfg", sUserPath);
+  FILE* f = fopen(p, "r");
+  if (!f) return;
+  int v[12];
+  if (fscanf(f, "%d %d %d %d %d %d %d %d %d %d %d %d", &v[0],&v[1],&v[2],&v[3],&v[4],&v[5],&v[6],&v[7],&v[8],&v[9],&v[10],&v[11]) == 12) {
+    for (int i = 0; i < 12; i++) sAmCfg[i] = v[i];
+  }
+  fclose(f);
+}
+int fhConfigAmethystChar(void) { fhConfigPollLive(); return sAmCfg[0]; }
+int fhConfigFreeCamera(void) { fhConfigPollLive(); return sAmCfg[1]; }
+int fhConfigCMenuBtn(void) { fhConfigPollLive(); return sAmCfg[2]; }
+int fhConfigFreeCamBtn(void) { fhConfigPollLive(); return sAmCfg[3]; }
+int fhConfigFovBoost(void) { fhConfigPollLive(); return sAmCfg[4]; }
+int fhConfigInvertCamY(void) { fhConfigPollLive(); return sAmCfg[5]; }
+int fhConfigInvertCamX(void) { fhConfigPollLive(); return sAmCfg[6]; }
+int fhConfigInvertStaffAimY(void) { fhConfigPollLive(); return sAmCfg[7]; }
+int fhConfigInvertArwingY(void) { fhConfigPollLive(); return sAmCfg[8]; }
+int fhConfigGalleryOpen(void) { fhConfigPollLive(); return sAmCfg[9]; }
+int fhConfigAudioMuted(void) { fhConfigPollLive(); return sAmCfg[10]; }
+int fhConfigDebugOverlay(void) { fhConfigPollLive(); return sAmCfg[11]; }
+
+volatile int gFhR3Pressed = 0;
+volatile int gFhFreeCamActive = 0;
+#ifdef __ANDROID__
+#include <jni.h>
+JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeOnR3Pressed(JNIEnv* e, jclass c) { (void)e; (void)c; gFhR3Pressed = 1; }
+JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeSetFreeCamActive(JNIEnv* e, jclass c, jint v) { (void)e; (void)c; gFhFreeCamActive = v; }
+#endif

@@ -1573,4 +1573,3 @@ PADControllerType PADGetControllerTypeForIndex(const u32 index) {
   return static_cast<PADControllerType>(type);
 }
 
-extern "C" int fh_hold_a_active(void) { static int e = -1; if (e < 0) { const char* v = std::getenv("FOXHOLLOW_HOLD_A"); e = (v && *v == '1') ? 1 : 0; } return e; }

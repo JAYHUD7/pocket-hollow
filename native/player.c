@@ -1,3 +1,4 @@
+#include "foxhollow_config.h"
 #define BADDIE_MOVE_STATUS_SIGNED
 
 #include "main/dll/player.h"
@@ -3446,8 +3447,7 @@ int playerStateStaffLiftRock(GameObject* obj, PlayerState* state, f32 fv) {
     case 0xb1: {
         setAButtonIcon(2);
         staffactivated_setLiftHeight(gPlayerInteractTarget, 0);
-        { extern u8 gFhForceAutoMashA; gFhForceAutoMashA = 1; }
-        if (((inner->buttonsJustPressed | getButtonsJustPressed(0)) & 0x100) != 0) {
+        if ((inner->buttonsJustPressed & 0x100) != 0) {
             buttonDisable(0, PAD_BUTTON_A);
             gPlayerLiftRockPullAccum = 10.0f;
             ObjAnim_SetCurrentMove(obj, 0xac, 0.0f, 0);
@@ -3472,8 +3472,7 @@ int playerStateStaffLiftRock(GameObject* obj, PlayerState* state, f32 fv) {
         f32 prog;
         setAButtonIcon(2);
         gPlayerLiftRockPullAccum -= 1.0f;
-        { extern u8 gFhForceAutoMashA; gFhForceAutoMashA = 1; }
-        if (((inner->buttonsJustPressedIfNotBusy | getButtonsJustPressedIfNotBusy(0)) & PAD_BUTTON_A) != 0 || getCurSeqNo() != 0) {
+        if ((inner->buttonsJustPressedIfNotBusy & PAD_BUTTON_A) != 0 || getCurSeqNo() != 0) {
             buttonDisable(0, PAD_BUTTON_A);
             gPlayerStaffSfxTimer = gPlayerStaffSfxTimer - fv;
             if (gPlayerStaffSfxTimer < 0.0f) {
@@ -4347,6 +4346,7 @@ int playerStateAimStaff(GameObject* obj, PlayerState* state, f32 fv) {
         f32 c;
         f32 a;
         t = state->baddie.moveInputZ / 56.0f;
+        if (fhConfigInvertStaffAimY()) t = -t;
         c = (t < -1.0f) ? -1.0f : ((t > 1.0f) ? 1.0f : t);
         inner->aimInputZ = inner->aimInputZ + interpolate(c - inner->aimInputZ, 0.1f, timeDelta);
         t = state->baddie.moveInputX / 56.0f;
@@ -6006,6 +6006,7 @@ int playerStateOnCloudRunner(GameObject* obj, PlayerState* state) {
         if (hit == NULL) {
             c = c + lbl_803DC6E4;
         }
+        if (fhConfigInvertStaffAimY()) c = -c;
         inner->aimInputZ += interpolate(c - inner->aimInputZ, lbl_803DC6D4, timeDelta);
     }
     {
@@ -9879,9 +9880,6 @@ int playerCheckIfClimbingOntoWall(GameObject* obj, PlayerState* state, PlayerSta
             return 0xd;
         case 3:
         case 4:
-            if ((mainGetBit(GAMEBIT_ITEM_Spirit5_Got) != 0 && (*gMapEventInterface)->getMapAct(0xb) == 7) && state->baddie.animSpeedA >= 1.18f && state2->baddie.inputMagnitude >= 0.80f) {
-                continue;
-            }
             if (!(hd <= 15.0f)) {
                 continue;
             }
@@ -10194,10 +10192,9 @@ int playerBuildWallTransitionProbe(GameObject* obj, TrackBBoxHit* hit, PlayerSta
     inner = obj->extra;
     if (fa <= inner->baddie.animSpeedA * fb || fa <= 3.5f) {
         s8 st = hit->surfaceType;
-        int isKrazoaEnd = (mainGetBit(GAMEBIT_ITEM_Spirit5_Got) != 0 && (*gMapEventInterface)->getMapAct(0xb) == 7); f32 sprintThresh = isKrazoaEnd ? 1.18f : 1.2530199f;
-        if ((st == 2 || st == 0x11) && (!isKrazoaEnd || inner->baddie.animSpeedA < sprintThresh)) {
+        if (st == 2 || st == 0x11) {
             mode = 4;
-        } else if (inner->baddie.animSpeedA >= sprintThresh) {
+        } else if (inner->baddie.animSpeedA >= 1.2530199f) {
             mode = 5;
         } else if (st != 4) {
             mode = 4;

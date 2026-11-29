@@ -964,7 +964,7 @@ u8* loadObjectFile(int id) {
     int n;
     s16 modLine;
 
-    if (id < 0 || id >= gObjFileCount) {
+    if (id >= gObjFileCount) {
         return 0;
     }
     if (gObjFileRefCount[id] != 0) {
@@ -1630,12 +1630,11 @@ void* loadCharacter(s16* data, int flags, int arg2, int arg3, void* parent, int 
     uintptr_t alignedCursor;
     int j;
 
-    if (data == NULL) { return NULL; }
     seq = *data;
     if (flags & 2) {
         id = seq;
     } else {
-        if (seq < 0 || seq > gObjSeqToObjIdMax) {
+        if (seq > gObjSeqToObjIdMax) {
             fprintf(stderr, "[obj] seq %d > max %d\n", seq, gObjSeqToObjIdMax);
             return NULL;
         }
@@ -1675,8 +1674,8 @@ void* loadCharacter(s16* data, int flags, int arg2, int arg3, void* parent, int 
     tmpl.anim.alpha = 0xff;
     tmpl.msgQueue = NULL;
     tmpl.sphereMapIntensity = 0xff;
-    extern GameObject* getArwing(void); f32 arwMul = (getArwing() != NULL ? 4.0f : 1.0f); tmpl.anim.loadDistance = (f32)(int)(((ObjPlacement*)data)->loadRange << 3) * arwMul;
-    tmpl.anim.cullDistance2 = (f32)(int)(((ObjPlacement*)data)->unk07 << 3) * arwMul;
+    tmpl.anim.loadDistance = (f32)(int)(((ObjPlacement*)data)->loadRange << 3);
+    tmpl.anim.cullDistance2 = (f32)(int)(((ObjPlacement*)data)->unk07 << 3);
     n = (((ObjPlacement*)data)->mapActFlagsHi & 0x18) >> 3;
     tmpl.lightColorSlot = n;
     if (n == 0) {

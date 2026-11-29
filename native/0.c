@@ -2923,8 +2923,15 @@ void pauseMenuDrawStatus(void)
     }
 }
 
+extern int fhConfigDebugOverlay(void);
 void hudUpdateMinimapReveal(void)
 {
+    if (fhConfigDebugOverlay() != 0) {
+        gMinimapRevealAmount = 0;
+        gMinimapAreaNameAlpha = 0;
+        gMinimapAreaNameActive = 0;
+        return;
+    }
     if (gMinimapAreaNameActive != '\0')
     {
         gMinimapAreaNameAlpha = gMinimapAreaNameAlpha + framesThisStep * 0x20;

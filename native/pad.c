@@ -1,3 +1,9 @@
+extern unsigned int getCurUiDll(void);
+#include "foxhollow_config.h"
+#include <stdatomic.h>
+#ifndef __ANDROID__
+static _Atomic uint32_t gFhPhysCustom = 0, gFhPhysMask = 0;
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include "global.h"
@@ -225,30 +231,34 @@ void padGetAnalogInput(int port, s8* x, s8* y) {
     *y = gPadMenuStickYSign[port];
 }
 
-s8 padGetCY(int port) {
-    PADStatus* statuses;
-
-    if (port > 0) {
-        return 0;
-    }
-    if (joypadDisabled != 0 || gDvdErrorPauseActive != 0) {
-        return 0;
-    }
-    statuses = gPadStatuses[0];
-    return statuses[gPadStatusBufferIndex * 4 + port].substickY;
+s8 fhPadGetRawCY(void) {
+    if (joypadDisabled != 0 || gDvdErrorPauseActive != 0) return 0;
+    PADStatus* s = gPadStatuses; return s[gPadStatusBufferIndex * 4].substickY;
 }
-
+s8 fhPadGetRawCX(void) {
+    if (joypadDisabled != 0 || gDvdErrorPauseActive != 0) return 0;
+    PADStatus* s = gPadStatuses; return s[gPadStatusBufferIndex * 4].substickX;
+}
+static int fhIsCMenuBtnHeld(void) {
+    int cm = fhConfigCMenuBtn();
+    u32 b = gPadButtonsHeld[0];
+    return (cm == 0 && (b & PAD_BUTTON_DOWN)) || (cm == 1 && (b & PAD_BUTTON_UP)) ||
+           (cm == 2 && (b & PAD_BUTTON_LEFT)) || (cm == 3 && (b & PAD_BUTTON_RIGHT)) ||
+           (cm == 5 && (b & PAD_TRIGGER_Z))   || (cm == 6 && (b & PAD_BUTTON_X)) ||
+           (cm == 7 && (b & PAD_BUTTON_Y));
+}
+s8 padGetCY(int port) {
+    if (port > 0 || joypadDisabled != 0 || gDvdErrorPauseActive != 0) return 0;
+    if (fhConfigFreeCamera() != 0 && getCurUiDll() != 4) {
+        if (fhIsCMenuBtnHeld()) return -80;
+        if (padGetLTrigger(0) <= 30 && (getButtonsHeld(0) & PAD_TRIGGER_L) == 0) return 0;
+    }
+    PADStatus* s = gPadStatuses; return s[gPadStatusBufferIndex * 4 + port].substickY;
+}
 s8 padGetCX(int port) {
-    PADStatus* statuses;
-
-    if (port > 0) {
-        return 0;
-    }
-    if (joypadDisabled != 0 || gDvdErrorPauseActive != 0) {
-        return 0;
-    }
-    statuses = gPadStatuses[0];
-    return statuses[gPadStatusBufferIndex * 4 + port].substickX;
+    if (port > 0 || joypadDisabled != 0 || gDvdErrorPauseActive != 0) return 0;
+    if (fhConfigFreeCamera() != 0 && getCurUiDll() != 4 && padGetLTrigger(0) <= 30 && (getButtonsHeld(0) & PAD_TRIGGER_L) == 0) return 0;
+    PADStatus* s = gPadStatuses; return s[gPadStatusBufferIndex * 4 + port].substickX;
 }
 
 s8 padGetStickY(int port) {

@@ -1257,7 +1257,8 @@ void renderGlows(void)
             }
         }
     }
-    colorScale = alpha;
+    (void)alpha;
+    colorScale = 0xFF;
     if (gGlowLightCount != 0)
     {
         for (i = 0; i < gGlowLightCount; i++)

@@ -1,3 +1,4 @@
+#include <dolphin/dvd.h>
 #include "main/asset_load.h"
 #include "dolphin/mtx.h"
 #include "track/intersect_texture.h"
@@ -46,6 +47,11 @@ u16 gModelCopyChunkWordLimit = 0x2A0;
 #define MODEL_BONEXFORM_HAS_Y 0x4000
 #define MODEL_BONEXFORM_HAS_Z 0x8000
 void* animLoadFromTable(u8* hdr, int idx, int a, u8* b);
+int fhKrystalTexturesBegin(void);
+void fhKrystalTexturesEnd(void);
+void* fhKrystalTextureLoad(int texIdx);
+#define FH_KRYSTAL_MODEL_ID 1256
+#define FH_KRYSTAL_ANIM_SOURCE_ID 1
 int mergeTableFiles(void* table, int id, int idx, int count_);
 extern uintptr_t gResourceFileBuffers[];
 
@@ -546,6 +552,10 @@ int modelLoadAnimations(void* model, int id, void* animBase)
 
     padBytes = 0;
     tbl = gModelAnimOffsetTable;
+    if (id == FH_KRYSTAL_MODEL_ID)
+    {
+        id = FH_KRYSTAL_ANIM_SOURCE_ID;
+    }
     fileLoadToBufferOffset(MLDF_FILEID_MODANIM_TAB, tbl, (id & ~1) << 1, 0x10);
     tabBase = (s16)((u16*)tbl)[id & 1];
     if (((ModelFileHeader*)hdr)->animationCount == 0)
@@ -612,7 +622,7 @@ int modelLoadAnimations(void* model, int id, void* animBase)
             if (animId != -1)
             {
                 if ((getLoadedFileFlags(0) & 0x100000) && *(u16*)(hdr + 4) != 1 &&
-                    *(u16*)(hdr + 4) != 3)
+                    *(u16*)(hdr + 4) != 3 && *(u16*)(hdr + 4) != FH_KRYSTAL_MODEL_ID)
                 {
                     atlasPtr = 0;
                 }
@@ -2108,7 +2118,8 @@ void* loadAnimation(ModelFileHeader* hdr, s16 id, int b, u8* bufout)
     int i;
     u32 ftype;
 
-    if ((getLoadedFileFlags(0) & 0x100000) != 0 && (ftype = hdr->modelId) != 1 && ftype != 3)
+    if ((getLoadedFileFlags(0) & 0x100000) != 0 && (ftype = hdr->modelId) != 1 && ftype != 3 &&
+        ftype != FH_KRYSTAL_MODEL_ID)
     {
         return 0;
     }
@@ -2885,16 +2896,58 @@ void* ObjModel_LoadModelData(int id)
     u32 morphTabOff;
     u32 shaderTabOff;
     u32 pad;
-    if (getTableFileEntry(MLDF_FILEID_MODELS_TAB_A, id, &fileOffset) == 0)
+    u8* krystalPack = NULL;
+    uintptr_t savedModelsTab = 0;
+    uintptr_t savedModelsBin = 0;
+    int foxAnimCount = 0;
+    if (id == FH_KRYSTAL_MODEL_ID)
+    {
+        DVDFileInfo fi;
+        int foxOffset;
+        if (getTableFileEntry(MLDF_FILEID_MODELS_TAB_A, FH_KRYSTAL_ANIM_SOURCE_ID, &foxOffset) != 0 && foxOffset != 0)
+        {
+            int foxHdr, foxAmap, foxLen;
+            loadModelsBin(foxOffset, &foxAnimCount, &foxHdr, &foxAmap, &foxLen, FH_KRYSTAL_ANIM_SOURCE_ID);
+        }
+        if (DVDOpen("animtest/MODELS.bin", &fi))
+        {
+            krystalPack = (u8*)mmAlloc(0x12B80, 9, 0);
+            if (krystalPack != NULL)
+            {
+                DVDReadPrio(&fi, krystalPack, 0x12B40, 0x00033720, 2);
+                savedModelsTab = gResourceFileBuffers[0x2a];
+                savedModelsBin = gResourceFileBuffers[0x2b];
+                gResourceFileBuffers[0x2a] = 1;
+                gResourceFileBuffers[0x2b] = (uintptr_t)krystalPack;
+                fileOffset = 0x10000000;
+            }
+            DVDClose(&fi);
+        }
+        if (krystalPack == NULL)
+        {
+            return NULL;
+        }
+    }
+    else if (getTableFileEntry(MLDF_FILEID_MODELS_TAB_A, id, &fileOffset) == 0)
     {
         return NULL;
     }
     loadModelsBin(fileOffset, &animCount, &headerSize, &amapFlag, &dataLen, id);
+    if (krystalPack != NULL && foxAnimCount > animCount)
+    {
+        animCount = foxAnimCount;
+    }
     headerSize = roundUpTo8(headerSize);
     headerSize += 0xb0;
     amapSize = modelGetAmapSize(id, amapFlag, animCount);
     tmp = mmAlloc(dataLen, 9, 0);
     loadAndDecompressDataFile(MLDF_FILEID_MODELS_BIN_A, tmp, fileOffset, dataLen, 0, id, 0);
+    if (krystalPack != NULL)
+    {
+        gResourceFileBuffers[0x2a] = savedModelsTab;
+        gResourceFileBuffers[0x2b] = savedModelsBin;
+        mm_free(krystalPack);
+    }
     texTabOff = ALIGN_NEXT((u32)sizeof(ModelFileHeader), 16);
     morphTabOff = texTabOff + tmp[0xf2] * (u32)sizeof(uintptr_t);
     shaderTabOff = ALIGN_NEXT(morphTabOff + tmp[0xf9] * (u32)sizeof(uintptr_t), 16);
@@ -3029,11 +3082,27 @@ void* ObjModel_Load(int id, int loadFlag, int* outSize)
         h[0] = header;
         i[0] = 0;
         ids = (uintptr_t*)((ModelFileHeader*)h[0])->textureIds;
+        if (realId[0] == FH_KRYSTAL_MODEL_ID)
+        {
+            fhKrystalTexturesBegin();
+        }
         for (; i[0] < (int)((ModelFileHeader*)h[0])->textureCount; i[0]++)
         {
             intptr_t texId = (intptr_t)ids[i[0]];
-            tex = textureLoad((int)-(texId | 0x8000), 1);
+            tex = NULL;
+            if (realId[0] == FH_KRYSTAL_MODEL_ID)
+            {
+                tex = fhKrystalTextureLoad((int)texId);
+            }
+            if (tex == NULL)
+            {
+                tex = textureLoad((int)-(texId | 0x8000), 1);
+            }
             ids[i[0]] = (uintptr_t)tex;
+        }
+        if (realId[0] == FH_KRYSTAL_MODEL_ID)
+        {
+            fhKrystalTexturesEnd();
         }
         ObjModel_ResolveRenderOpTextures(header);
         modelLoadAnimations(header, realId[0], header + ((ModelFileHeader*)header)->dataSize);

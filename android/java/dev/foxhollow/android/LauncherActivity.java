@@ -10,8 +10,8 @@ public class LauncherActivity extends Activity {
   final TextView[] tabBtns = (TextView[]) Array.newInstance(TextView.class, 4);
   final View[] tabPages = (View[]) Array.newInstance(View.class, 5);
   final String[] optLabels = {"Resolution Scale", "Aspect Ratio", "V-Sync", "Anisotropic", "Graphics API", "Language", "Overlay Position", "Overlay Size", "Driver Mode", "Touch Control Scale", "Frame Rate Limit"};
-  final String[][] optItems = {{"4.0x (2160p)", "3.0x (1440p)", "2.5x", "2.0x (1080p)", "1.5x", "1.0x (Native)"}, {"Widescreen (16:9)", "Original (4:3)"}, {"Enabled", "Disabled"}, {"16x", "8x", "4x", "2x", "1x"}, {"Vulkan", "OpenGL ES"}, {"English", "Francais", "Deutsch", "Italiano", "Espanol"}, {"Top-Left", "Top-Right", "Bottom-Left", "Bottom-Right"}, {"Compact", "Medium", "Large"}, {"Auto (Recommended)", "Bundled Turnip (A6xx/A7xx)", "Bundled Turnip (A8xx)", "Bundled Qualcomm (v840)", "System Default", "Custom (.zip)"}, {"85% (Compact)", "100% (Standard)", "115% (Large)", "130% (XL)"}, {"60 FPS", "90 FPS", "120 FPS", "Uncapped"}};
-  final int[] optIdx = {4, 1, 0, 2, 0, 0, 0, 1, 0, 1, 0}; final TextView[] optVal = (TextView[]) Array.newInstance(TextView.class, 11);
+  final String[][] optItems = {{"4.0x (2160p)", "3.0x (1440p)", "2.5x", "2.0x (1080p)", "1.5x", "1.0x (Native)"}, {"Widescreen (16:9)", "Ultrawide (20:9)", "Original (4:3)"}, {"Enabled", "Disabled"}, {"16x", "8x", "4x", "2x", "1x"}, {"Vulkan", "OpenGL ES"}, {"English", "Francais", "Deutsch", "Italiano", "Espanol"}, {"Top-Left", "Top-Right", "Bottom-Left", "Bottom-Right"}, {"Compact", "Medium", "Large"}, {"Auto (Recommended)", "Bundled Turnip (A6xx/A7xx)", "Bundled Turnip (A8xx)", "Bundled Qualcomm (v840)", "System Default", "Custom (.zip)"}, {"85% (Compact)", "100% (Standard)", "115% (Large)", "130% (XL)"}, {"60 FPS", "90 FPS", "120 FPS", "Uncapped"}};
+  final int[] optIdx = {4, 2, 0, 2, 0, 0, 0, 1, 0, 1, 0}; final TextView[] optVal = (TextView[]) Array.newInstance(TextView.class, 11);
   final boolean[] togState = {false, false, false, false, false, false, false, false, false, false, false, true, false, false};
   final FrameLayout[] togTrack = (FrameLayout[]) Array.newInstance(FrameLayout.class, 14);
   final View[] togThumb = (View[]) Array.newInstance(View.class, 14);
@@ -63,9 +63,22 @@ public class LauncherActivity extends Activity {
       getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
     }
   }
-  @Override public void onWindowFocusChanged(boolean hasFocus) { super.onWindowFocusChanged(hasFocus); if (hasFocus) { hideSystemBars(); View dv = getWindow().getDecorView(); if (dv != null) { dv.requestLayout(); dv.postDelayed(() -> { hideSystemBars(); dv.requestLayout(); }, 180); } } }
+  @Override public void onWindowFocusChanged(boolean hasFocus) { super.onWindowFocusChanged(hasFocus); if (hasFocus) { applyEdgeToEdge20x9(); View dv = getWindow().getDecorView(); if (dv != null) { dv.requestLayout(); dv.postDelayed(() -> { hideSystemBars(); dv.requestLayout(); }, 180); } } }
+    void applyEdgeToEdge20x9() {
+    try {
+      getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+      if (Build.VERSION.SDK_INT >= 28) {
+        WindowManager.LayoutParams wlp = getWindow().getAttributes();
+        wlp.layoutInDisplayCutoutMode = (Build.VERSION.SDK_INT >= 30)
+            ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        getWindow().setAttributes(wlp);
+      }
+      hideSystemBars();
+    } catch (Throwable ignored) {}
+  }
   @Override protected void onCreate(Bundle b) {
-    super.onCreate(b); getWindow().setStatusBarColor(0x00000000); getWindow().setNavigationBarColor(0x00000000);
+    super.onCreate(b); applyEdgeToEdge20x9(); getWindow().setStatusBarColor(0x00000000); getWindow().setNavigationBarColor(0x00000000);
     if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) {
       new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Storage Access Required")
         .setMessage("Allow All files access for /storage/emulated/0/pocket-hollow.")
@@ -75,7 +88,7 @@ public class LauncherActivity extends Activity {
     baseDir = resolveStorageDir(); ensureDirs(); buildUi();
   }
   @Override public void onConfigurationChanged(Configuration c) { super.onConfigurationChanged(c); savePrefs(); buildUi(); }
-  @Override protected void onResume() { super.onResume(); File n = resolveStorageDir(); if (baseDir == null || !n.getAbsolutePath().equals(baseDir.getAbsolutePath())) { baseDir = n; ensureDirs(); } refresh(); }
+  @Override protected void onResume() { super.onResume(); applyEdgeToEdge20x9(); File n = resolveStorageDir(); if (baseDir == null || !n.getAbsolutePath().equals(baseDir.getAbsolutePath())) { baseDir = n; ensureDirs(); } refresh(); }
   Bitmap loadHeroArt() {
     try { File f = new File(baseDir, "hero_banner.png"); if (f.exists()) return BitmapFactory.decodeFile(f.getAbsolutePath()); } catch (Throwable ignored) {}
     try { int id = getResources().getIdentifier("hero_banner", "drawable", getPackageName()); if (id != 0) return BitmapFactory.decodeResource(getResources(), id); } catch (Throwable ignored) {}
@@ -87,17 +100,17 @@ public class LauncherActivity extends Activity {
     int scrW = dm.widthPixels, scrH = dm.heightPixels;
     if (Build.VERSION.SDK_INT >= 30) { android.graphics.Rect rb = getWindowManager().getCurrentWindowMetrics().getBounds(); if (rb.width() > 0 && rb.height() > 0) { scrW = rb.width(); scrH = rb.height(); } }
     int landW = Math.max(scrW, scrH), landH = Math.min(scrW, scrH);
-    int aspChoice = getSharedPreferences(PREFS, MODE_PRIVATE).getInt("o1", 1);
+    int aspChoice = getSharedPreferences(PREFS, MODE_PRIVATE).getInt("o1", 2);
     Array.setInt(optIdx, 1, aspChoice);
-    float targetAsp = (aspChoice == 0) ? (16f / 9f) : (4f / 3f);
-    int stageH = landH;
-    int stageW = Math.min(landW, Math.round(stageH * targetAsp));
+    float targetAsp = (aspChoice == 0) ? (16f / 9f) : (aspChoice == 1 ? (20f / 9f) : (4f / 3f));
+    int stageW = Math.min(landW, Math.round(landH * targetAsp));
+      int stageH = Math.min(landH, Math.round(stageW / targetAsp));
     float hDp = stageH / dm.density;
     scaleH = Math.max(0.70f, Math.min(1.12f, hDp / 435f));
-    float leftW = (aspChoice == 0) ? 0.61f : 0.54f;
-    FrameLayout outer = new FrameLayout(this) { @Override protected void onMeasure(int wSpec, int hSpec) { int mw = MeasureSpec.getSize(wSpec), mh = MeasureSpec.getSize(hSpec); if (mw > 0 && mh > 0 && getChildCount() > 0) { View ch = getChildAt(0); FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) ch.getLayoutParams(); int sh = mh, sw = Math.min(mw, Math.round(sh * targetAsp)); if (lp.width != sw || lp.height != sh) { lp.width = sw; lp.height = sh; } } super.onMeasure(wSpec, hSpec); } }; outer.setBackgroundColor(0xFF000000); outer.setFitsSystemWindows(true);
+    float leftW = (aspChoice == 2) ? 0.54f : 0.61f;
+    FrameLayout outer = new FrameLayout(this) { @Override protected void onMeasure(int wSpec, int hSpec) { int mw = MeasureSpec.getSize(wSpec), mh = MeasureSpec.getSize(hSpec); if (mw > 0 && mh > 0 && getChildCount() > 0) { View ch = getChildAt(0); FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) ch.getLayoutParams(); int sw = (aspChoice == 1 && mw > mh * 1.85f) ? mw : Math.min(mw, Math.round(mh * targetAsp)); int sh = (aspChoice == 1 && mw > mh * 1.85f) ? mh : Math.min(mh, Math.round(sw / targetAsp)); if (lp.width != sw || lp.height != sh) { lp.width = sw; lp.height = sh; } } super.onMeasure(wSpec, hSpec); } }; outer.setBackgroundColor(0xFF000000); outer.setFitsSystemWindows(false);
     LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL);
-    root.setBackgroundColor(0xFF090C12); root.setPadding(spx(10), spx(8), spx(10), spx(8)); outer.addView(root, new FrameLayout.LayoutParams(stageW, stageH, Gravity.CENTER));
+    root.setBackgroundColor(0xFF090C12); final int basePadX = spx(10), basePadY = spx(8); root.setPadding(basePadX, basePadY, basePadX, basePadY); if (Build.VERSION.SDK_INT >= 28) { root.setOnApplyWindowInsetsListener((v, insets) -> { android.view.DisplayCutout dc = insets.getDisplayCutout(); int lCut = dc != null ? dc.getSafeInsetLeft() : 0; int rCut = dc != null ? dc.getSafeInsetRight() : 0; v.setPadding(basePadX + lCut, basePadY, basePadX + rCut, basePadY); return insets; }); } outer.addView(root, new FrameLayout.LayoutParams(stageW, stageH, Gravity.CENTER));
     LinearLayout hdr = new LinearLayout(this); hdr.setOrientation(LinearLayout.HORIZONTAL); hdr.setGravity(Gravity.CENTER_VERTICAL); hdr.setPadding(spx(2), 0, spx(2), spx(6));
     TextView title = new TextView(this); title.setText("POCKET-HOLLOW"); title.setTextColor(0xFFF3C669); title.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(16)); title.setTypeface(Typeface.DEFAULT_BOLD); hdr.addView(title);
     topIsoPill = new TextView(this); topIsoPill.setTextColor(0xFF34D399); topIsoPill.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(9)); topIsoPill.setTypeface(Typeface.DEFAULT_BOLD); topIsoPill.setBackground(boxBg(0xFF102A24, 0xFF0B1F1B, 12, 1f, 0xFF10B981)); topIsoPill.setPadding(spx(8), spx(2), spx(8), spx(2));
@@ -106,7 +119,7 @@ public class LauncherActivity extends Activity {
     LinearLayout.LayoutParams lpD = new LinearLayout.LayoutParams(-2, -2); lpD.setMargins(spx(6), 0, 0, 0); hdr.addView(topDrvPill, lpD);
     hdr.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
     String hwTag = (Build.MODEL != null && !Build.MODEL.isEmpty()) ? Build.MODEL.toUpperCase() + " - " : "";
-    TextView asp = new TextView(this); asp.setText(hwTag + (aspChoice == 0 ? "16:9" : "4:3")); asp.setTextColor(0xFF94A3B8); asp.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(9)); asp.setTypeface(Typeface.DEFAULT_BOLD); asp.setBackground(boxBg(0xFF131926, 0xFF131926, 7, 1f, 0xFF253047)); asp.setPadding(spx(7), spx(2), spx(7), spx(2)); hdr.addView(asp);
+    TextView asp = new TextView(this); asp.setText(hwTag + (aspChoice == 0 ? "16:9" : (aspChoice == 1 ? "20:9" : "4:3"))); asp.setTextColor(0xFF94A3B8); asp.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(9)); asp.setTypeface(Typeface.DEFAULT_BOLD); asp.setBackground(boxBg(0xFF131926, 0xFF131926, 7, 1f, 0xFF253047)); asp.setPadding(spx(7), spx(2), spx(7), spx(2)); hdr.addView(asp);
     root.addView(hdr);
     LinearLayout tabStrip = new LinearLayout(this); tabStrip.setOrientation(LinearLayout.HORIZONTAL);
     tabStrip.setBackground(boxBg(0xFF0E131F, 0xFF0B0F19, 10, 1f, 0xFF1F2A40)); tabStrip.setPadding(spx(3), spx(3), spx(3), spx(3));
@@ -613,7 +626,7 @@ public class LauncherActivity extends Activity {
         i.putExtra("FOXHOLLOW_SHOW_FRAMETIME", Array.getBoolean(togState, 6) ? "1" : "0"); i.putExtra("FOXHOLLOW_SHOW_BATTERY", Array.getBoolean(togState, 7) ? "1" : "0");
         i.putExtra("FOXHOLLOW_SHOW_RAM", Array.getBoolean(togState, 8) ? "1" : "0"); i.putExtra("FOXHOLLOW_SHOW_CPU_FREQ", Array.getBoolean(togState, 9) ? "1" : "0");
         i.putExtra("FOXHOLLOW_STAT_POS", String.valueOf(Array.getInt(optIdx, 6))); i.putExtra("FOXHOLLOW_STAT_SIZE", String.valueOf(Array.getInt(optIdx, 7)));
-        i.putExtra("FOXHOLLOW_RENDER_SCALE", (String) Array.get(sc, Array.getInt(optIdx, 0))); i.putExtra("FOXHOLLOW_SCREEN_STYLE", Array.getInt(optIdx, 1) == 0 ? "wide" : "narrow");
+        i.putExtra("FOXHOLLOW_RENDER_SCALE", (String) Array.get(sc, Array.getInt(optIdx, 0))); int arIdx = Array.getInt(optIdx, 1); i.putExtra("FOXHOLLOW_SCREEN_STYLE", arIdx == 0 ? "wide" : (arIdx == 1 ? "20x9" : "narrow"));
         String[] fl = {"60", "90", "120", "0"}; int flIdx = Array.getInt(optIdx, 10); i.putExtra("FOXHOLLOW_FRAME_LIMIT", (String) Array.get(fl, flIdx)); i.putExtra("FOXHOLLOW_VSYNC", (flIdx == 0 && Array.getInt(optIdx, 2) == 0) ? "1" : "0");
         i.putExtra("FOXHOLLOW_ANISO", (String) Array.get(an, Array.getInt(optIdx, 3))); i.putExtra("FOXHOLLOW_RENDERER", Array.getInt(optIdx, 4) == 0 ? "vulkan" : "opengles");
         i.putExtra("FOXHOLLOW_LANGUAGE", (String) Array.get(lg, Array.getInt(optIdx, 5))); i.putExtra("FOXHOLLOW_DEBUG", "0");

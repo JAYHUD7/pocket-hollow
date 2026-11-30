@@ -11,6 +11,7 @@ extern "C" {
 typedef enum {
   FH_SCREEN_STYLE_AUTO = 0,
   FH_SCREEN_STYLE_NARROW,
+  FH_SCREEN_STYLE_20X9,
   FH_SCREEN_STYLE_WIDE
 } FhScreenStyle;
 
@@ -41,6 +42,7 @@ extern "C" {
 #endif
 void fhConfigPollLive(void);
 int fhConfigAmethystChar(void);
+int fhConfigKrystalSwap(void);
 int fhConfigFreeCamera(void);
 int fhConfigCMenuBtn(void);
 int fhConfigFreeCamBtn(void);
@@ -55,3 +57,8 @@ int fhConfigDebugOverlay(void);
 #ifdef __cplusplus
 }
 #endif
+
+extern void* gFhPlayerObj;
+void fhKrystalSwapUpdate(void* obj);
+unsigned int fhAutoMashPulseA(void);
+unsigned int fhAutoMashHeldA(void);

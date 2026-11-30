@@ -1,3 +1,4 @@
+int fhKrystalHolsterPos(void* parent, int slot, float* out);
 #include "foxhollow_config.h"
 #include "game/objects/object.h"
 #include "main/texture.h"
@@ -2704,6 +2705,14 @@ static void objRenderChild(GameObject* child, GameObject* parent, u8 isShadow) {
         blk.x = *(f32*)(off + (char*)tbl);
         blk.y = ent->pos[1];
         blk.z = ent->pos[2];
+        {
+            f32 kpos[3];
+            if (fhKrystalHolsterPos((void*)parent, child->objectFlags & 7, kpos)) {
+                blk.x = kpos[0];
+                blk.y = kpos[1];
+                blk.z = kpos[2];
+            }
+        }
         if (j == -1) {
             Obj_BuildWorldTransformMatrix(parent, wm, 0);
             mtx = wm;

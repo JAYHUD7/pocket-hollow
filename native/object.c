@@ -1,3 +1,4 @@
+#include "foxhollow_config.h"
 #include "dolphin/os/OSReport.h"
 #include "main/dll/objpathtransform_struct.h"
 #include "main/shader.h"
@@ -5,6 +6,7 @@
 #include "main/debug.h"
 #include "dolphin/math.h"
 #include "main/model.h"
+#include "main/objanim.h"
 #include "main/model_engine.h"
 #include "main/model_engine_ui.h"
 #include "main/asset_load.h"
@@ -503,6 +505,213 @@ void Obj_BuildWorldTransformMatrix(GameObject* obj, f32* mtx, int flags) {
     }
 }
 
+static int sFhPlayerLoadFlags = 0x1cb;
+static ObjModel* sFhKrystalModel = NULL;
+static GameObject* sFhKrystalOwner = NULL;
+static ObjModel* sFhKrystalSavedModel = NULL;
+static int sFhKrystalBank = -1;
+static f32 sFhKrystalHolster[3];
+static int sFhKrystalHolsterValid = 0;
+
+static void fhKrystalResyncMove(GameObject* obj) {
+    s16 move = obj->anim.currentMove;
+    f32 progress = obj->anim.currentMoveProgress;
+    if (move < 0) {
+        return;
+    }
+    obj->anim.currentMove = -1;
+    ObjAnim_SetCurrentMove(obj, move, progress, 0);
+}
+
+static void fhKrystalFreeModel(void) {
+    if (sFhKrystalModel != NULL) {
+        ObjModel_Release((u8*)sFhKrystalModel);
+        mm_free(sFhKrystalModel);
+        sFhKrystalModel = NULL;
+    }
+    sFhKrystalOwner = NULL;
+    sFhKrystalHolsterValid = 0;
+}
+
+static ObjModel* fhKrystalEnsureModel(GameObject* obj) {
+    int kSize = 0;
+    u8* raw;
+    ObjModel* inst;
+    if (sFhKrystalModel != NULL && sFhKrystalOwner == obj) {
+        return sFhKrystalModel;
+    }
+    fhKrystalFreeModel();
+    raw = (u8*)ObjModel_Load(-1256, sFhPlayerLoadFlags, &kSize);
+    if (raw == NULL || kSize <= 0) {
+        return NULL;
+    }
+    inst = (ObjModel*)mmAlloc(kSize + 0x20, 0xe, 0);
+    if (inst == NULL) {
+        return NULL;
+    }
+    memset(inst, 0, kSize + 0x20);
+    ObjModel_LoadAnimData(raw, sFhPlayerLoadFlags, (u8*)inst);
+    ObjModel_LoadRenderOpTextures(inst, obj);
+    modelInitBones(obj->anim.rootMotionScale, inst);
+    sFhKrystalModel = inst;
+    sFhKrystalOwner = obj;
+    return inst;
+}
+
+static void fhKrystalTransferRenderState(ObjModel* from, ObjModel* to) {
+    to->renderCallback = from->renderCallback;
+    to->postRenderCallback = from->postRenderCallback;
+    if (to->renderAttachment != NULL && to->renderAttachment != from->renderAttachment) {
+        mm_free(to->renderAttachment);
+    }
+    to->renderAttachment = from->renderAttachment;
+    from->renderAttachment = NULL;
+}
+
+static const u8* fhKrystalFindTorsoVolume(ModelFileHeader* hdr, int joint) {
+    int i;
+    const u8* best = NULL;
+    if (hdr == NULL || hdr->hitVolumes == NULL) {
+        return NULL;
+    }
+    for (i = 0; i < hdr->hitVolumeCount; i++) {
+        const u8* v = hdr->hitVolumes + i * 0x18;
+        if (*(const s16*)v == joint && (best == NULL || *(const f32*)(v + 4) > *(const f32*)(best + 4))) {
+            best = v;
+        }
+    }
+    return best;
+}
+
+static void fhKrystalComputeHolster(GameObject* obj, ObjModel* fox, ObjModel* krystal) {
+    ObjAttachPoint* ap;
+    const u8* fv;
+    const u8* kv;
+    f32 fr;
+    f32 kr;
+    f32 scale;
+    int joint;
+    int i;
+    if (sFhKrystalHolsterValid) {
+        return;
+    }
+    if (obj->anim.modelInstance == NULL || obj->anim.modelInstance->attachPoints == NULL ||
+        obj->anim.modelInstance->attachPointCount <= 2) {
+        return;
+    }
+    ap = &obj->anim.modelInstance->attachPoints[2];
+    joint = ap->joints[obj->anim.bankIndex];
+    if (joint < 0) {
+        return;
+    }
+    fv = fhKrystalFindTorsoVolume(fox->file, joint);
+    kv = fhKrystalFindTorsoVolume(krystal->file, joint);
+    if (fv == NULL || kv == NULL) {
+        return;
+    }
+    fr = *(const f32*)(fv + 4);
+    kr = *(const f32*)(kv + 4);
+    if (fr <= 0.0f || kr <= 0.0f) {
+        return;
+    }
+    scale = kr / fr;
+    for (i = 0; i < 3; i++) {
+        f32 fc = *(const f32*)(fv + 8 + i * 4);
+        f32 kc = *(const f32*)(kv + 8 + i * 4);
+        sFhKrystalHolster[i] = kc + (ap->pos[i] - fc) * scale;
+    }
+    sFhKrystalHolsterValid = 1;
+}
+
+int fhKrystalHolsterPos(void* parentPtr, int slot, f32* out) {
+    GameObject* parent = (GameObject*)parentPtr;
+    if (slot != 2 || !sFhKrystalHolsterValid || parent == NULL || parent != sFhKrystalOwner || sFhKrystalBank < 0 ||
+        sFhKrystalModel == NULL || parent->anim.modelBanks == NULL ||
+        parent->anim.bankIndex != sFhKrystalBank || parent->anim.modelBanks[sFhKrystalBank] != sFhKrystalModel) {
+        return 0;
+    }
+    out[0] = sFhKrystalHolster[0];
+    out[1] = sFhKrystalHolster[1];
+    out[2] = sFhKrystalHolster[2];
+    return 1;
+}
+
+static void fhKrystalMatchHitVolumes(ObjModel* fox, ObjModel* krystal) {
+    ModelFileHeader* src = fox->file;
+    ModelFileHeader* dst = krystal->file;
+    if (src == NULL || dst == NULL || src == dst || src->hitVolumes == NULL || dst->hitVolumes == NULL) {
+        return;
+    }
+    if (src->hitVolumeCount != dst->hitVolumeCount || src->jointCount != dst->jointCount) {
+        return;
+    }
+    memcpy(dst->hitVolumes, src->hitVolumes, (size_t)src->hitVolumeCount * 0x18);
+}
+
+static void fhKrystalRestore(GameObject* obj, int resync) {
+    if (sFhKrystalBank >= 0 && sFhKrystalSavedModel != NULL && obj->anim.modelBanks != NULL &&
+        obj->anim.modelBanks[sFhKrystalBank] == sFhKrystalModel) {
+        fhKrystalTransferRenderState(sFhKrystalModel, sFhKrystalSavedModel);
+        obj->anim.modelBanks[sFhKrystalBank] = sFhKrystalSavedModel;
+        if (resync && sFhKrystalBank == obj->anim.bankIndex) {
+            fhKrystalResyncMove(obj);
+        }
+    }
+    sFhKrystalBank = -1;
+    sFhKrystalSavedModel = NULL;
+}
+
+void fhKrystalSwapUpdate(void* objPtr) {
+    GameObject* obj = (GameObject*)objPtr;
+    int want;
+    int bank;
+    ObjModel* krystal;
+    if (obj == NULL || obj->anim.modelBanks == NULL) {
+        return;
+    }
+    if (sFhKrystalOwner != NULL && sFhKrystalOwner != obj) {
+        sFhKrystalBank = -1;
+        sFhKrystalSavedModel = NULL;
+        fhKrystalFreeModel();
+    }
+    want = fhConfigKrystalSwap() != 0;
+    bank = obj->anim.bankIndex;
+    if (sFhKrystalBank >= 0 && (!want || sFhKrystalBank != bank)) {
+        fhKrystalRestore(obj, 1);
+    }
+    if (!want || bank < 0) {
+        return;
+    }
+    if (sFhKrystalBank < 0) {
+        if (obj->anim.modelBanks[bank] == NULL || obj->anim.modelBanks[bank]->file == NULL ||
+            obj->anim.modelBanks[bank]->file->modelId != 1) {
+            return;
+        }
+        krystal = fhKrystalEnsureModel(obj);
+        if (krystal == NULL) {
+            return;
+        }
+        sFhKrystalSavedModel = obj->anim.modelBanks[bank];
+        sFhKrystalBank = bank;
+        fhKrystalComputeHolster(obj, sFhKrystalSavedModel, krystal);
+        fhKrystalMatchHitVolumes(sFhKrystalSavedModel, krystal);
+        fhKrystalTransferRenderState(sFhKrystalSavedModel, krystal);
+        obj->anim.modelBanks[bank] = krystal;
+        fhKrystalResyncMove(obj);
+    }
+}
+
+static void fhKrystalOnObjectFree(GameObject* obj) {
+    if (obj == NULL || obj != sFhKrystalOwner) {
+        return;
+    }
+    fhKrystalRestore(obj, 0);
+    fhKrystalFreeModel();
+    if (gFhPlayerObj == (void*)obj) {
+        gFhPlayerObj = NULL;
+    }
+}
+
 ObjModel* Obj_GetActiveModel(GameObject* obj) {
     return obj->anim.modelBanks[obj->anim.bankIndex];
 }
@@ -849,6 +1058,7 @@ static void objFreeObjdef(u8* obj, int flag) {
         mm_free(((GameObject*)obj)->msgQueue);
         ((GameObject*)obj)->msgQueue = NULL;
     }
+    fhKrystalOnObjectFree((GameObject*)obj);
     modelCount = ((ObjAnimComponent*)obj)->modelInstance->modelCount;
     for (j = 0; j < modelCount; j++) {
         if (((ObjAnimComponent*)obj)->modelBanks[j] != NULL) {
@@ -1738,6 +1948,7 @@ void* loadCharacter(s16* data, int flags, int arg2, int arg3, void* parent, int 
     base = objGetTotalDataSize(tp, def, data, loadFlags);
     allocSize = base + total;
     obj = mmAlloc(allocSize, 0xe, 0);
+    if (modelDef != NULL && modelDef->dllId == 195) sFhPlayerLoadFlags = loadFlags;
     memcpy(obj, &tmpl, sizeof(tmpl));
     memset((u8*)obj + sizeof(GameObject), 0, allocSize - sizeof(GameObject));
     modelTable = (u8**)(obj + 1);

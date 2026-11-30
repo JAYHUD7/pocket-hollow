@@ -3447,7 +3447,7 @@ int playerStateStaffLiftRock(GameObject* obj, PlayerState* state, f32 fv) {
     case 0xb1: {
         setAButtonIcon(2);
         staffactivated_setLiftHeight(gPlayerInteractTarget, 0);
-        if ((inner->buttonsJustPressed & 0x100) != 0) {
+        if ((inner->buttonsJustPressed & 0x100) != 0 || fhAutoMashHeldA() != 0) {
             buttonDisable(0, PAD_BUTTON_A);
             gPlayerLiftRockPullAccum = 10.0f;
             ObjAnim_SetCurrentMove(obj, 0xac, 0.0f, 0);
@@ -3472,7 +3472,7 @@ int playerStateStaffLiftRock(GameObject* obj, PlayerState* state, f32 fv) {
         f32 prog;
         setAButtonIcon(2);
         gPlayerLiftRockPullAccum -= 1.0f;
-        if ((inner->buttonsJustPressedIfNotBusy & PAD_BUTTON_A) != 0 || getCurSeqNo() != 0) {
+        if (((inner->buttonsJustPressedIfNotBusy | fhAutoMashPulseA()) & PAD_BUTTON_A) != 0 || getCurSeqNo() != 0) {
             buttonDisable(0, PAD_BUTTON_A);
             gPlayerStaffSfxTimer = gPlayerStaffSfxTimer - fv;
             if (gPlayerStaffSfxTimer < 0.0f) {
@@ -15481,7 +15481,10 @@ void playerUpdateWhileTimeStopped(GameObject* obj) {
 }
 
 void playerUpdate(GameObject* obj) {
+    gFhPlayerObj = (void*)obj;
+    fhKrystalSwapUpdate((void*)obj);
     PlayerState* inner = obj->extra;
+    if (inner != NULL) { inner->characterId = 0; }
     if (inner->cutsceneTimer >= 6.0f) {
         if (inner->cutsceneTimer > 0.0f) {
             inner->cutsceneTimer -= 1.0f;

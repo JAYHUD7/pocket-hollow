@@ -5,6 +5,7 @@
 
 #define FH_ASPECT_NARROW (4.0f / 3.0f)
 #define FH_ASPECT_WIDE (16.0f / 9.0f)
+#define FH_ASPECT_20X9 (20.0f / 9.0f)
 #define FH_DEFAULT_FRAME_LIMIT 60
 
 static int sLoaded;
@@ -101,6 +102,8 @@ static void load(void) {
   if (style != NULL) {
     if (strcmp(style, "wide") == 0) {
       sScreenStyle = FH_SCREEN_STYLE_WIDE;
+    } else if (strcmp(style, "20x9") == 0) {
+      sScreenStyle = FH_SCREEN_STYLE_20X9;
     } else if (strcmp(style, "narrow") == 0) {
       sScreenStyle = FH_SCREEN_STYLE_NARROW;
     }
@@ -154,12 +157,14 @@ int fhConfigScreenStyleIsForced(void) {
     return 0;
 }
 
-int fhConfigScreenStyleIsWide(void) { return fhConfigScreenStyle() == FH_SCREEN_STYLE_WIDE; }
+int fhConfigScreenStyleIsWide(void) { FhScreenStyle st = fhConfigScreenStyle(); return st == FH_SCREEN_STYLE_WIDE || st == FH_SCREEN_STYLE_20X9; }
 
 f32 fhConfigDisplayAspect(void) {
   switch (fhConfigScreenStyle()) {
   case FH_SCREEN_STYLE_WIDE:
     return FH_ASPECT_WIDE;
+  case FH_SCREEN_STYLE_20X9:
+    return FH_ASPECT_20X9;
   case FH_SCREEN_STYLE_NARROW:
     return FH_ASPECT_NARROW;
   default:
@@ -223,7 +228,7 @@ const char* fhConfigCachePath(void) {
 }
 
 #include <stdio.h>
-static int sAmCfg[12];
+static int sAmCfg[13];
 static unsigned int sAmPollTick;
 void fhConfigPollLive(void) {
   load();
@@ -233,9 +238,11 @@ void fhConfigPollLive(void) {
   snprintf(p, sizeof(p), "%s/amethyst_live.cfg", sUserPath);
   FILE* f = fopen(p, "r");
   if (!f) return;
-  int v[12];
-  if (fscanf(f, "%d %d %d %d %d %d %d %d %d %d %d %d", &v[0],&v[1],&v[2],&v[3],&v[4],&v[5],&v[6],&v[7],&v[8],&v[9],&v[10],&v[11]) == 12) {
+  int v[13];
+  int n = fscanf(f, "%d %d %d %d %d %d %d %d %d %d %d %d %d", &v[0],&v[1],&v[2],&v[3],&v[4],&v[5],&v[6],&v[7],&v[8],&v[9],&v[10],&v[11],&v[12]);
+  if (n >= 12) {
     for (int i = 0; i < 12; i++) sAmCfg[i] = v[i];
+    sAmCfg[12] = (n == 13 && v[12] != 0) ? 1 : 0;
   }
   fclose(f);
 }
@@ -259,3 +266,12 @@ volatile int gFhFreeCamActive = 0;
 JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeOnR3Pressed(JNIEnv* e, jclass c) { (void)e; (void)c; gFhR3Pressed = 1; }
 JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeSetFreeCamActive(JNIEnv* e, jclass c, jint v) { (void)e; (void)c; gFhFreeCamActive = v; }
 #endif
+
+
+static volatile int gFhDirectKrystal = -1;
+int fhConfigKrystalSwap(void) { if (gFhDirectKrystal >= 0) return gFhDirectKrystal; fhConfigPollLive(); return sAmCfg[12]; }
+#ifdef __ANDROID__
+JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeSetKrystalSwap(JNIEnv* e, jclass c, jint v) { (void)e; (void)c; gFhDirectKrystal = (v != 0) ? 1 : 0; }
+#endif
+
+void* gFhPlayerObj = NULL;

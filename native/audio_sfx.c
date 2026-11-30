@@ -368,22 +368,75 @@ void Sfx_InitObjectChannels(void) {
 }
 
 static u16 fhKrystalRemapVoice(GameObject* obj, u16 sfxId) {
-    if (obj == NULL || (void*)obj != gFhPlayerObj || fhConfigKrystalSwap() == 0) {
+    if (gFhPlayerObj == NULL) {
+        return sfxId;
+    }
+    if (obj == NULL) {
+        if (sfxId != SFXTRIG_sa_climb02) {
+            return sfxId;
+        }
+    } else if ((void*)obj != gFhPlayerObj) {
+        return sfxId;
+    }
+    if (!fhKrystalIsActive(gFhPlayerObj)) {
         return sfxId;
     }
     switch (sfxId) {
+    case SFXTRIG_literun116:
+        return SFXTRIG_impact3;
+    case SFXTRIG_sabrepush:
+        return SFXTRIG_jump3;
+    case 0x25:
+        return 0x2cf;
+    case SFXTRIG_sp_sa_def01:
+    case SFXTRIG_fox_fightbreath2:
+        return SFXTRIG_foxcom_var;
+    case SFXTRIG_sa_def01:
+        return SFXTRIG_foxcom_heel;
+    case SFXTRIG_sa_def:
+        return SFXTRIG_foxcom_var;
+    case SFXTRIG_sa_jump02:
+        return SFXTRIG_foxcom_decoy;
+    case SFXTRIG_sa_climb02:
+        return SFXTRIG_jump2;
+    case SFXTRIG_sa_jump03_var:
+        return SFXTRIG_panting2;
+    case SFXTRIG_sa_jump03:
+        return SFXTRIG_panting2;
+    case SFXTRIG_sa_off:
+        return SFXTRIG_jump3;
+    case 0x367:
+        return SFXTRIG_impact3;
+    case SFXTRIG_wp_pole1_c:
+        return SFXTRIG_pole1_c;
+    case SFXTRIG_sabrepush163:
+    case SFXTRIG_wp_pole1_c_23:
+        return SFXTRIG_foxcom;
+    case 0x1c:
+        return 0x2de;
+    case 0x214:
+        return 0x2d2;
+    case 0x2d6:
+        return 0x2d7;
+    case 0x3c1:
+        return 0x320;
     case SFXTRIG_fox:
     case SFXTRIG_fox_swimstroke222:
     case SFXTRIG_fox_452:
         return SFXTRIG_panting2;
-    case SFXTRIG_fox_fightbreath2:
-        return SFXTRIG_jump2;
+    case SFXTRIG_fox_bigfallgrunt2:
+        return 0;
     case SFXTRIG_fox_roll2:
         return SFXTRIG_jump3;
-    case SFXTRIG_fox_bigfallgrunt2:
-        return SFXTRIG_land;
     case SFXTRIG_fox_var:
         return SFXTRIG_impact3;
+    case 0x3f7:
+    case 0x3f8:
+    case 0x3f9:
+    case 0x3fa:
+    case 0x3fb:
+    case 0x3fc:
+        return 0;
     default:
         return sfxId;
     }
@@ -401,13 +454,16 @@ void Sfx_PlayFromObjectEx(GameObject* obj, Vec* pos, u32 channel, u16 sfxId) {
     SfxObjectChannel* found;
     SfxObjectChannel* ch;
     int tracksObj;
+    u16 requestedId = sfxId;
+    u16 voiceId = fhKrystalRemapVoice(obj, sfxId);
+    u16 trackId;
 
-    sfxId = fhKrystalRemapVoice(obj, sfxId);
-
+    sfxId = voiceId;
     tracksObj = 0;
     if (!Sfx_ResolveObjectSfxId(&obj, &sfxId)) {
         return;
     }
+    trackId = (voiceId != requestedId && sfxId == voiceId) ? requestedId : sfxId;
     if (!Sfx_ReadTriggerParams((SfxTriggerFull*)Sfx_FindTrigger(sfxId), &outSfxId, &vol, &pitch, &nearDist, &farDist,
                                &channelMask, &stealExisting, &globalCtrlDisabled)) {
         return;
@@ -440,8 +496,8 @@ void Sfx_PlayFromObjectEx(GameObject* obj, Vec* pos, u32 channel, u16 sfxId) {
             found->handle = (u32)-1;
         }
     } else {
-        if (sfxId != 0) {
-            found = Sfx_FindObjectChannel(obj, 0, sfxId, 1);
+        if (trackId != 0) {
+            found = Sfx_FindObjectChannel(obj, 0, trackId, 1);
         } else {
             found = NULL;
         }
@@ -456,7 +512,7 @@ void Sfx_PlayFromObjectEx(GameObject* obj, Vec* pos, u32 channel, u16 sfxId) {
     if (ch == NULL) {
         return;
     }
-    ch->sfxId = sfxId;
+    ch->sfxId = trackId;
     ch->channelMask = channelMask;
     ch->object = obj;
     if (pos != NULL) {

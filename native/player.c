@@ -5487,6 +5487,19 @@ StaffCollisionInterface** gPlayerResource;
 GameObject* gPlayerStaffObject;
 GameObject* gPlayerPathObject;
 GameObject* gPlayerEggObject;
+static u8 sFhKrystalHidBackpack = 0;
+
+static void fhPlayerUpdateBackpackVisibility(GameObject* obj, PlayerState* inner) {
+    if (inner->characterId == 0) {
+        gPlayerEggObject->anim.flags |= 0x4000;
+    } else if (fhKrystalIsActive(obj)) {
+        gPlayerEggObject->anim.flags |= 0x4000;
+        sFhKrystalHidBackpack = 1;
+    } else if (sFhKrystalHidBackpack) {
+        gPlayerEggObject->anim.flags &= ~0x4000;
+        sFhKrystalHidBackpack = 0;
+    }
+}
 GameObject* gPlayerChildObject;
 f32 gPlayerSinkSfxTimer;
 f32 gPlayerClimbEndY;
@@ -7018,7 +7031,7 @@ void playerPlayClimbingSound(GameObject* obj, PlayerState* p2) {
     if (p2->baddie.eventFlags & 0x80) {
         if (gPlayerSfxTimerB == 0) {
             if (randomGetRange(1, 0x64) < 0x46) {
-                if (inner->characterId == 0) {
+                if (inner->characterId == 0 || fhKrystalIsActive(obj)) {
                     sfx = 0x398;
                 } else {
                     sfx = 0x25;
@@ -14212,9 +14225,7 @@ int player_SeqFn(GameObject* obj, GameObject* obj2, ObjSeqState* seq, int endFla
     }
     if (gPlayerEggObject != NULL) {
         gPlayerEggObject->anim.parent = obj->anim.parent;
-        if (inner->characterId == 0) {
-            gPlayerEggObject->anim.flags |= 0x4000;
-        }
+        fhPlayerUpdateBackpackVisibility(obj, inner);
     }
     if (gPlayerStaffObject == NULL && Obj_IsLoadingLocked() != 0) {
         gPlayerStaffObject =
@@ -15042,6 +15053,7 @@ void playerFree(GameObject* obj, int flag) {
         Obj_FreeObject(gPlayerEggObject);
         ObjLink_DetachChild(obj, gPlayerEggObject);
         gPlayerEggObject = NULL;
+        sFhKrystalHidBackpack = 0;
     }
     if (gPlayerPathObject != NULL) {
         Obj_FreeObject(gPlayerPathObject);
@@ -15481,10 +15493,24 @@ void playerUpdateWhileTimeStopped(GameObject* obj) {
 }
 
 void playerUpdate(GameObject* obj) {
+    ObjModel* fhModelBefore = NULL;
+    ObjModel* fhModelAfter = NULL;
+    if (gFhPlayerObj != (void*)obj) {
+        gPlayerHeldObject = NULL;
+    }
     gFhPlayerObj = (void*)obj;
+    if (obj->anim.modelBanks != NULL && obj->anim.bankIndex >= 0) {
+        fhModelBefore = obj->anim.modelBanks[obj->anim.bankIndex];
+    }
     fhKrystalSwapUpdate((void*)obj);
+    if (obj->anim.modelBanks != NULL && obj->anim.bankIndex >= 0) {
+        fhModelAfter = obj->anim.modelBanks[obj->anim.bankIndex];
+    }
+    if (fhModelBefore != fhModelAfter && gPlayerHeldObject != NULL) {
+        gPlayerHeldObject->flags &= ~SHADER_FLAG_DECAL_LAYER;
+        gPlayerHeldObject = NULL;
+    }
     PlayerState* inner = obj->extra;
-    if (inner != NULL) { inner->characterId = 0; }
     if (inner->cutsceneTimer >= 6.0f) {
         if (inner->cutsceneTimer > 0.0f) {
             inner->cutsceneTimer -= 1.0f;
@@ -15550,9 +15576,7 @@ void playerUpdate(GameObject* obj) {
     }
     if (gPlayerEggObject != NULL) {
         gPlayerEggObject->anim.parent = obj->anim.parent;
-        if (inner->characterId == 0) {
-            gPlayerEggObject->anim.flags |= 0x4000;
-        }
+        fhPlayerUpdateBackpackVisibility(obj, inner);
     }
     if (gPlayerStaffObject == NULL && Obj_IsLoadingLocked() != 0) {
         gPlayerStaffObject = objSetupObject(Obj_AllocObjectSetup(0x24, 0x773), 5, -1, -1, obj->anim.parent);
@@ -15769,6 +15793,7 @@ void objLoadPlayerFromSave(GameObject* obj) {
     playerCacheMoveRootHeights(obj);
     gPlayerSelectedItem = GAMEBIT_STAFF_ABILITY_FIRE_BLASTER;
     gPlayerEggObject = NULL;
+    sFhKrystalHidBackpack = 0;
     for (int i = 0; (u32)i < 0xb; i++) {
         if (mainGetBit(gPlayerSpellGameBits[i]) != 0) {
             inner->staffUnlockedFlags = (u8)(inner->staffUnlockedFlags | (1 << i));

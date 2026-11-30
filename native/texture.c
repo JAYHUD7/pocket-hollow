@@ -933,6 +933,7 @@ void* textureLoad(int texId, u8 flagIn)
     return firstTex;
 }
 
+#define FH_KRYSTAL_TEX_MAX_LOD 4
 static u8* sFhKTexTab = NULL;
 static u32 sFhKTexTabSize = 0;
 static u8* sFhKTexBin = NULL;
@@ -1042,6 +1043,37 @@ static Texture* fhKrystalLoadFrame(u32 frameOff)
         return NULL;
     }
     textureUnpackGCHeader(&header, (u8*)buf + (sizeof(Texture) - GC_TEXTURE_HEADER_SIZE));
+    {
+        u32 avail = (u32)decSize - GC_TEXTURE_HEADER_SIZE;
+        if (header.imageOffset > 0 && (u32)header.imageOffset < avail)
+        {
+            avail -= (u32)header.imageOffset;
+        }
+        header.wrapS = GX_CLAMP;
+        header.wrapT = GX_CLAMP;
+        if (header.maxLod > FH_KRYSTAL_TEX_MAX_LOD)
+        {
+            header.maxLod = FH_KRYSTAL_TEX_MAX_LOD;
+        }
+        if (header.minLod > header.maxLod)
+        {
+            header.minLod = header.maxLod;
+        }
+        if (header.maxLod > header.minLod &&
+            GXGetTexBufferSize(header.width, header.height, header.format, GX_TRUE, (u8)(header.maxLod + 1)) > avail)
+        {
+            header.minLod = 0;
+            header.maxLod = 0;
+        }
+        if (header.maxLod <= header.minLod && header.minFilter > GX_LINEAR)
+        {
+            header.minFilter = GX_LINEAR;
+        }
+        if (header.magFilter > GX_LINEAR)
+        {
+            header.magFilter = GX_LINEAR;
+        }
+    }
     *buf = header;
     buf->cached = 0;
     buf->preloaded = 0;

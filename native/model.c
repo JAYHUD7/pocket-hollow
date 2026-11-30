@@ -50,6 +50,7 @@ void* animLoadFromTable(u8* hdr, int idx, int a, u8* b);
 int fhKrystalTexturesBegin(void);
 void fhKrystalTexturesEnd(void);
 void* fhKrystalTextureLoad(int texIdx);
+void fhKrystalApplySeqBodyShift(GameObject* obj, ObjModel* model, const f32* rootMtx);
 #define FH_KRYSTAL_MODEL_ID 1256
 #define FH_KRYSTAL_ANIM_SOURCE_ID 1
 int mergeTableFiles(void* table, int id, int idx, int count_);
@@ -2414,6 +2415,7 @@ void ObjModel_UpdateAnimMatrices(ObjModel* model, ModelFileHeader* blend, GameOb
                                   obj->anim.activeMoveProgress, -1);
         }
     }
+    fhKrystalApplySeqBodyShift(obj, model, dst);
 }
 void ObjModel_RelocateAnimData(u8* m, u8* dst);
 
@@ -2900,14 +2902,17 @@ void* ObjModel_LoadModelData(int id)
     uintptr_t savedModelsTab = 0;
     uintptr_t savedModelsBin = 0;
     int foxAnimCount = 0;
+    int foxAmap = 0;
+    int foxValid = 0;
     if (id == FH_KRYSTAL_MODEL_ID)
     {
         DVDFileInfo fi;
         int foxOffset;
         if (getTableFileEntry(MLDF_FILEID_MODELS_TAB_A, FH_KRYSTAL_ANIM_SOURCE_ID, &foxOffset) != 0 && foxOffset != 0)
         {
-            int foxHdr, foxAmap, foxLen;
+            int foxHdr, foxLen;
             loadModelsBin(foxOffset, &foxAnimCount, &foxHdr, &foxAmap, &foxLen, FH_KRYSTAL_ANIM_SOURCE_ID);
+            foxValid = 1;
         }
         if (DVDOpen("animtest/MODELS.bin", &fi))
         {
@@ -2937,9 +2942,13 @@ void* ObjModel_LoadModelData(int id)
     {
         animCount = foxAnimCount;
     }
+    if (krystalPack != NULL && foxValid)
+    {
+        amapFlag = foxAmap;
+    }
     headerSize = roundUpTo8(headerSize);
     headerSize += 0xb0;
-    amapSize = modelGetAmapSize(id, amapFlag, animCount);
+    amapSize = modelGetAmapSize(id == FH_KRYSTAL_MODEL_ID ? FH_KRYSTAL_ANIM_SOURCE_ID : id, amapFlag, animCount);
     tmp = mmAlloc(dataLen, 9, 0);
     loadAndDecompressDataFile(MLDF_FILEID_MODELS_BIN_A, tmp, fileOffset, dataLen, 0, id, 0);
     if (krystalPack != NULL)
@@ -3078,6 +3087,11 @@ void* ObjModel_Load(int id, int loadFlag, int* outSize)
     {
         uintptr_t* ids;
         header = ObjModel_LoadModelData(realId[0]);
+        if (header == NULL)
+        {
+            *outSize = 0;
+            return NULL;
+        }
         ObjModel_RelocateModelData(header);
         h[0] = header;
         i[0] = 0;

@@ -60,5 +60,6 @@ int fhConfigDebugOverlay(void);
 
 extern void* gFhPlayerObj;
 void fhKrystalSwapUpdate(void* obj);
+int fhKrystalIsActive(void* obj);
 unsigned int fhAutoMashPulseA(void);
 unsigned int fhAutoMashHeldA(void);

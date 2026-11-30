@@ -513,14 +513,25 @@ static int sFhKrystalBank = -1;
 static f32 sFhKrystalHolster[3];
 static int sFhKrystalHolsterValid = 0;
 
-static void fhKrystalResyncMove(GameObject* obj) {
-    s16 move = obj->anim.currentMove;
-    f32 progress = obj->anim.currentMoveProgress;
-    if (move < 0) {
+static void fhKrystalCopyAnimState(ObjModel* from, ObjModel* to) {
+    if (from == NULL || to == NULL || from == to) {
         return;
     }
-    obj->anim.currentMove = -1;
-    ObjAnim_SetCurrentMove(obj, move, progress, 0);
+    if (from->animStateA != NULL && to->animStateA != NULL) {
+        memcpy(to->animStateA, from->animStateA, sizeof(ObjAnimState));
+    }
+    if (from->animStateB != NULL && to->animStateB != NULL) {
+        memcpy(to->animStateB, from->animStateB, sizeof(ObjAnimState));
+    }
+}
+
+int fhKrystalIsActive(void* objPtr) {
+    GameObject* obj = (GameObject*)objPtr;
+    if (obj == NULL || obj != sFhKrystalOwner || sFhKrystalModel == NULL || sFhKrystalBank < 0 ||
+        obj->anim.modelBanks == NULL || obj->anim.bankIndex != sFhKrystalBank) {
+        return 0;
+    }
+    return obj->anim.modelBanks[sFhKrystalBank] == sFhKrystalModel;
 }
 
 static void fhKrystalFreeModel(void) {
@@ -636,6 +647,71 @@ int fhKrystalHolsterPos(void* parentPtr, int slot, f32* out) {
     return 1;
 }
 
+static int fhKrystalSeqHandDelta(GameObject* obj, ObjModel* model, const f32* rootMtx, f32* outDelta) {
+    ModelFileHeader* kf;
+    ModelFileHeader* ff;
+    const ModelBone* kb;
+    const ModelBone* fb;
+    PlayerState* inner;
+    f32 d[3];
+    int joint;
+    int j;
+    int guard;
+    if (model != sFhKrystalModel || getCurSeqNo() == 0 || !fhKrystalIsActive(obj) || sFhKrystalSavedModel == NULL ||
+        obj->extra == NULL || obj->anim.modelInstance == NULL || obj->anim.modelInstance->attachPoints == NULL ||
+        obj->anim.modelInstance->attachPointCount <= 0) {
+        return 0;
+    }
+    inner = (PlayerState*)obj->extra;
+    if (inner->staffGrown == 0) {
+        return 0;
+    }
+    joint = obj->anim.modelInstance->attachPoints[0].joints[obj->anim.bankIndex];
+    kf = sFhKrystalModel->file;
+    ff = sFhKrystalSavedModel->file;
+    if (joint < 0 || kf == NULL || ff == NULL || kf->jointData == NULL || ff->jointData == NULL ||
+        kf->jointCount != ff->jointCount || joint >= (int)kf->jointCount) {
+        return 0;
+    }
+    outDelta[0] = 0.0f;
+    outDelta[1] = 0.0f;
+    outDelta[2] = 0.0f;
+    j = joint;
+    for (guard = 0; j >= 0 && guard < (int)kf->jointCount; guard++) {
+        const f32* pm;
+        int p;
+        kb = (const ModelBone*)(kf->jointData + j * sizeof(ModelBone));
+        fb = (const ModelBone*)(ff->jointData + j * sizeof(ModelBone));
+        if (kb->parent != fb->parent || (kb->idx[0] & 0x7f) != j) {
+            return 0;
+        }
+        p = (j == 0) ? -1 : kb->parent;
+        pm = (p < 0) ? rootMtx : (const f32*)ObjModel_GetJointMatrix((u8*)sFhKrystalModel, p);
+        d[0] = fb->head[0] - kb->head[0];
+        d[1] = fb->head[1] - kb->head[1];
+        d[2] = fb->head[2] - kb->head[2];
+        outDelta[0] += pm[0] * d[0] + pm[1] * d[1] + pm[2] * d[2];
+        outDelta[1] += pm[4] * d[0] + pm[5] * d[1] + pm[6] * d[2];
+        outDelta[2] += pm[8] * d[0] + pm[9] * d[1] + pm[10] * d[2];
+        j = p;
+    }
+    return j < 0;
+}
+
+void fhKrystalApplySeqBodyShift(GameObject* obj, ObjModel* model, const f32* rootMtx) {
+    f32 delta[3];
+    int i;
+    if (obj == NULL || rootMtx == NULL || !fhKrystalSeqHandDelta(obj, model, rootMtx, delta)) {
+        return;
+    }
+    for (i = 0; i < (int)model->file->jointCount; i++) {
+        f32* m = (f32*)ObjModel_GetJointMatrix((u8*)model, i);
+        m[3] += delta[0];
+        m[7] += delta[1];
+        m[11] += delta[2];
+    }
+}
+
 static void fhKrystalMatchHitVolumes(ObjModel* fox, ObjModel* krystal) {
     ModelFileHeader* src = fox->file;
     ModelFileHeader* dst = krystal->file;
@@ -652,10 +728,10 @@ static void fhKrystalRestore(GameObject* obj, int resync) {
     if (sFhKrystalBank >= 0 && sFhKrystalSavedModel != NULL && obj->anim.modelBanks != NULL &&
         obj->anim.modelBanks[sFhKrystalBank] == sFhKrystalModel) {
         fhKrystalTransferRenderState(sFhKrystalModel, sFhKrystalSavedModel);
-        obj->anim.modelBanks[sFhKrystalBank] = sFhKrystalSavedModel;
-        if (resync && sFhKrystalBank == obj->anim.bankIndex) {
-            fhKrystalResyncMove(obj);
+        if (resync) {
+            fhKrystalCopyAnimState(sFhKrystalModel, sFhKrystalSavedModel);
         }
+        obj->anim.modelBanks[sFhKrystalBank] = sFhKrystalSavedModel;
     }
     sFhKrystalBank = -1;
     sFhKrystalSavedModel = NULL;
@@ -696,20 +772,23 @@ void fhKrystalSwapUpdate(void* objPtr) {
         fhKrystalComputeHolster(obj, sFhKrystalSavedModel, krystal);
         fhKrystalMatchHitVolumes(sFhKrystalSavedModel, krystal);
         fhKrystalTransferRenderState(sFhKrystalSavedModel, krystal);
+        fhKrystalCopyAnimState(sFhKrystalSavedModel, krystal);
         obj->anim.modelBanks[bank] = krystal;
-        fhKrystalResyncMove(obj);
     }
 }
 
 static void fhKrystalOnObjectFree(GameObject* obj) {
-    if (obj == NULL || obj != sFhKrystalOwner) {
+    if (obj == NULL) {
+        return;
+    }
+    if (gFhPlayerObj == (void*)obj) {
+        gFhPlayerObj = NULL;
+    }
+    if (obj != sFhKrystalOwner) {
         return;
     }
     fhKrystalRestore(obj, 0);
     fhKrystalFreeModel();
-    if (gFhPlayerObj == (void*)obj) {
-        gFhPlayerObj = NULL;
-    }
 }
 
 ObjModel* Obj_GetActiveModel(GameObject* obj) {

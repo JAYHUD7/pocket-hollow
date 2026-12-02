@@ -1,4 +1,6 @@
 #ifdef __ANDROID__
+#include <cerrno>
+#include <time.h>
 #include <sys/prctl.h>
 #endif
 #include "frame.hpp"
@@ -751,16 +753,18 @@ void after_present() noexcept {
       } else {
         const auto deadline = s_fhTarget;
         s_fhTarget += period;
-        while (PresentClock::now() < deadline) {
-          const auto rem = deadline - PresentClock::now();
-          if (rem > std::chrono::microseconds(2500)) {
-            struct timespec ts{0, 1000000L}; // 1ms sleep via nanosleep
-            nanosleep(&ts, nullptr);
-          } else {
-#if defined(__aarch64__)
-            __asm__ __volatile__("yield" ::: "memory");
-#endif
+        const auto wake = deadline - std::chrono::microseconds(150);
+        if (PresentClock::now() < wake) {
+          const auto wakeNs =
+              std::chrono::duration_cast<std::chrono::nanoseconds>(wake.time_since_epoch()).count();
+          struct timespec ts{static_cast<time_t>(wakeNs / 1000000000LL), static_cast<long>(wakeNs % 1000000000LL)};
+          while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, nullptr) == EINTR) {
           }
+        }
+        while (PresentClock::now() < deadline) {
+#if defined(__aarch64__)
+          __asm__ __volatile__("yield" ::: "memory");
+#endif
         }
         cur = PresentClock::now();
       }

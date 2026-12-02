@@ -228,7 +228,8 @@ const char* fhConfigCachePath(void) {
 }
 
 #include <stdio.h>
-static int sAmCfg[13];
+#define FH_AM_CFG_COUNT 40
+static int sAmCfg[FH_AM_CFG_COUNT];
 static unsigned int sAmPollTick;
 void fhConfigPollLive(void) {
   load();
@@ -238,13 +239,20 @@ void fhConfigPollLive(void) {
   snprintf(p, sizeof(p), "%s/amethyst_live.cfg", sUserPath);
   FILE* f = fopen(p, "r");
   if (!f) return;
-  int v[13];
-  int n = fscanf(f, "%d %d %d %d %d %d %d %d %d %d %d %d %d", &v[0],&v[1],&v[2],&v[3],&v[4],&v[5],&v[6],&v[7],&v[8],&v[9],&v[10],&v[11],&v[12]);
+  int v[FH_AM_CFG_COUNT];
+  int n = 0;
+  while (n < FH_AM_CFG_COUNT && fscanf(f, "%d", &v[n]) == 1) n++;
   if (n >= 12) {
     for (int i = 0; i < 12; i++) sAmCfg[i] = v[i];
-    sAmCfg[12] = (n == 13 && v[12] != 0) ? 1 : 0;
+    sAmCfg[12] = (n >= 13 && v[12] != 0) ? 1 : 0;
+    for (int i = 13; i < FH_AM_CFG_COUNT; i++) sAmCfg[i] = (i < n) ? v[i] : 0;
   }
   fclose(f);
+}
+int fhConfigAmValue(int idx) {
+  if (idx < 0 || idx >= FH_AM_CFG_COUNT) return 0;
+  fhConfigPollLive();
+  return sAmCfg[idx];
 }
 int fhConfigAmethystChar(void) { fhConfigPollLive(); return sAmCfg[0]; }
 int fhConfigFreeCamera(void) { fhConfigPollLive(); return sAmCfg[1]; }
@@ -273,5 +281,75 @@ int fhConfigKrystalSwap(void) { if (gFhDirectKrystal >= 0) return gFhDirectKryst
 #ifdef __ANDROID__
 JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeSetKrystalSwap(JNIEnv* e, jclass c, jint v) { (void)e; (void)c; gFhDirectKrystal = (v != 0) ? 1 : 0; }
 #endif
+
+static unsigned long long sAchMask;
+static int sAchCounters[FH_ACH_COUNTER_COUNT];
+static int sAchLoaded;
+static int sAchDirty;
+static void fhAchLoad(void) {
+  if (sAchLoaded) return;
+  load();
+  if (!sHasUserPath) return;
+  sAchLoaded = 1;
+  char p[1100];
+  snprintf(p, sizeof(p), "%s/achievements.dat", sUserPath);
+  FILE* f = fopen(p, "r");
+  if (!f) return;
+  unsigned long long m = 0;
+  if (fscanf(f, "%llx", &m) == 1) sAchMask = m;
+  for (int i = 0; i < FH_ACH_COUNTER_COUNT; i++) {
+    int v;
+    if (fscanf(f, "%d", &v) != 1) break;
+    sAchCounters[i] = v;
+  }
+  fclose(f);
+}
+static void fhAchSave(void) {
+  if (!sAchLoaded || !sHasUserPath) return;
+  char p[1100], t[1100];
+  snprintf(p, sizeof(p), "%s/achievements.dat", sUserPath);
+  snprintf(t, sizeof(t), "%s/achievements.tmp", sUserPath);
+  FILE* f = fopen(t, "w");
+  if (!f) return;
+  fprintf(f, "%llx", sAchMask);
+  for (int i = 0; i < FH_ACH_COUNTER_COUNT; i++) fprintf(f, " %d", sAchCounters[i]);
+  fputc('\n', f);
+  fclose(f);
+  rename(t, p);
+  sAchDirty = 0;
+}
+int fhAchIsUnlocked(int id) {
+  fhAchLoad();
+  if (id < 0 || id >= 64) return 0;
+  return (sAchMask >> id) & 1ull ? 1 : 0;
+}
+int fhAchUnlock(int id) {
+  fhAchLoad();
+  if (!sAchLoaded || id < 0 || id >= 64) return 0;
+  if ((sAchMask >> id) & 1ull) return 0;
+  sAchMask |= 1ull << id;
+  fhAchSave();
+  return 1;
+}
+void fhAchCount(int counter) {
+  fhAchLoad();
+  if (!sAchLoaded || counter < 0 || counter >= FH_ACH_COUNTER_COUNT) return;
+  sAchCounters[counter]++;
+  sAchDirty = 1;
+}
+int fhAchCounter(int counter) {
+  fhAchLoad();
+  if (counter < 0 || counter >= FH_ACH_COUNTER_COUNT) return 0;
+  if (sAchDirty) fhAchSave();
+  return sAchCounters[counter];
+}
+int fhCheatsActive(void) {
+  static const int ids[] = {FH_CHEAT_INF_HEALTH, FH_CHEAT_INF_MAGIC, FH_CHEAT_MAX_SCARABS, FH_CHEAT_TRICKY_FULL,
+                            FH_CHEAT_SPEED, FH_CHEAT_MOON_JUMP, FH_MOD_ONE_HIT_KILL, FH_MOD_UNLOCK_ALL, FH_CHEAT_MAX_RESOURCES,
+                            FH_CHEAT_PERFECT_FEAR, FH_CHEAT_EASY_FLAME};
+  for (unsigned i = 0; i < sizeof(ids) / sizeof(ids[0]); i++)
+    if (fhConfigAmValue(ids[i]) != 0) return 1;
+  return 0;
+}
 
 void* gFhPlayerObj = NULL;

@@ -2690,6 +2690,52 @@ void objRenderShadow(GameObject* obj) {
     }
 }
 
+extern GameObject* gPlayerPathObject;
+int fhKrystalFingerGripDelta(int joint, int upTo, float* outDelta);
+
+#define FH_KRYSTAL_HAND_JOINT 5
+
+static const s16 sFhKrystalStaffEndGripMoves[] = {
+    147,  149,  1125, 1135, 1109, 1112, 1113, 1114, 1120, 1122, 1124, 1126, 1128, 1129,
+    1130, 1131, 1132, 1133, 1134, 1136, 1137, 1138, 1139, 1145, 1152, 151,  152,  153,  154,
+};
+
+static int fhKrystalStaffGrip(GameObject* parent, int* pmodel, int joint, const f32* mtx, f32* out) {
+    static f32 sHandZ;
+    static int sInit;
+    f32 gd[3];
+    f32 target = 0.0f;
+    f32 k;
+    const f32* hm;
+    int i;
+    if (!fhKrystalFingerGripDelta(joint, FH_KRYSTAL_HAND_JOINT, gd)) {
+        return 0;
+    }
+    for (i = 0; i < (int)(sizeof(sFhKrystalStaffEndGripMoves) / sizeof(sFhKrystalStaffEndGripMoves[0])); i++) {
+        if (sFhKrystalStaffEndGripMoves[i] == (int)parent->anim.currentMove) {
+            target = -5.75f;
+            break;
+        }
+    }
+    if (!sInit) {
+        sHandZ = target;
+        sInit = 1;
+    }
+    k = 0.12f * timeDelta;
+    if (k > 1.0f) {
+        k = 1.0f;
+    }
+    sHandZ += (target - sHandZ) * k;
+    hm = (const f32*)ObjModel_GetJointMatrix((u8*)pmodel, FH_KRYSTAL_HAND_JOINT);
+    for (i = 0; i < 12; i++) {
+        out[i] = mtx[i];
+    }
+    out[3] += gd[0] + hm[2] * sHandZ;
+    out[7] += gd[1] + hm[6] * sHandZ;
+    out[11] += gd[2] + hm[10] * sHandZ;
+    return 1;
+}
+
 static void objRenderChild(GameObject* child, GameObject* parent, u8 isShadow) {
     f32 res[3];
     MatrixTransform blk;
@@ -2730,7 +2776,10 @@ static void objRenderChild(GameObject* child, GameObject* parent, u8 isShadow) {
         } else {
             f32 kd[3];
             mtx = (f32*)ObjModel_GetJointMatrix((u8*)pmodel, j);
-            if (fhKrystalPropRetarget((void*)parent, (void*)child, j, kd)) {
+            if (child == gPlayerPathObject && !stowedKrystal && fhKrystalIsActive((void*)parent) &&
+                fhKrystalStaffGrip(parent, pmodel, j, mtx, wm)) {
+                mtx = wm;
+            } else if (fhKrystalPropRetarget((void*)parent, (void*)child, j, kd)) {
                 int q;
                 for (q = 0; q < 12; q++) {
                     wm[q] = mtx[q];

@@ -219,6 +219,7 @@ void blendTextures(Texture* src1, Texture* src2, f32 blend, Texture* dst)
             }
         }
         DCStoreRange((u8*)dst + sizeof(Texture), dst->dataSize);
+        GXInitTexObjData(textureGetGXTexObj(dst), textureGetImageData(dst));
     }
 }
 

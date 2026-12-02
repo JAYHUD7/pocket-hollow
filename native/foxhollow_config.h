@@ -42,6 +42,34 @@ extern "C" {
 #endif
 void fhConfigPollLive(void);
 int fhConfigAmethystChar(void);
+int fhConfigAmValue(int idx);
+#define FH_CHEAT_INF_HEALTH 13
+#define FH_CHEAT_INF_MAGIC 14
+#define FH_CHEAT_MAX_SCARABS 15
+#define FH_CHEAT_TRICKY_FULL 16
+#define FH_CHEAT_SPEED 17
+#define FH_CHEAT_MOON_JUMP 18
+#define FH_OPT_FAST_TEXT 19
+#define FH_OPT_SKIP_CUTSCENE 20
+#define FH_MOD_DAMAGE_TAKEN 21
+#define FH_MOD_ONE_HIT_KILL 22
+#define FH_MOD_UNLOCK_ALL 23
+#define FH_CHEAT_MAX_RESOURCES 28
+#define FH_OPT_CLIMB_SPEED 29
+#define FH_MOD_RESPAWN_DELAY 30
+#define FH_OPT_KRYSTAL_CUTSCENE_FOX 31
+#define FH_MOD_EASY_OVERHEAD 32
+#define FH_CHEAT_PERFECT_FEAR 33
+#define FH_CHEAT_EASY_FLAME 34
+#define FH_ACH_COUNTER_KILLS 0
+#define FH_ACH_COUNTER_DEATHS 1
+#define FH_ACH_COUNTER_TRICKY_FED 2
+#define FH_ACH_COUNTER_COUNT 8
+int fhAchUnlock(int id);
+int fhAchIsUnlocked(int id);
+void fhAchCount(int counter);
+int fhAchCounter(int counter);
+int fhCheatsActive(void);
 int fhConfigKrystalSwap(void);
 int fhConfigFreeCamera(void);
 int fhConfigCMenuBtn(void);

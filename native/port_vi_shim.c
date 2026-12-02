@@ -1,3 +1,4 @@
+#include <errno.h>
 #include <time.h>
 #include <dolphin/types.h>
 #include <dolphin/vi.h>
@@ -60,16 +61,22 @@ static void wait_for_retrace_deadline(void) {
 
   const Uint64 deadline = sNextRetraceNs;
   sNextRetraceNs += periodNs;
-  while (now < deadline) {
-    Uint64 rem = deadline - now;
-    if (rem > 2500000ULL) {
-      struct timespec ts = { 0, 1000000L };
-      nanosleep(&ts, NULL);
-    } else {
-#if defined(__aarch64__)
-      __asm__ __volatile__("yield" ::: "memory");
-#endif
+  if (now + 150000ULL < deadline) {
+    struct timespec mono;
+    struct timespec wake;
+    long long wakeNs;
+    clock_gettime(CLOCK_MONOTONIC, &mono);
+    wakeNs = (long long)mono.tv_sec * 1000000000LL + mono.tv_nsec + (long long)(deadline - now - 150000ULL);
+    wake.tv_sec = (time_t)(wakeNs / 1000000000LL);
+    wake.tv_nsec = (long)(wakeNs % 1000000000LL);
+    while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &wake, NULL) == EINTR) {
     }
+    now = SDL_GetTicksNS();
+  }
+  while (now < deadline) {
+#if defined(__aarch64__)
+    __asm__ __volatile__("yield" ::: "memory");
+#endif
     now = SDL_GetTicksNS();
   }
 }

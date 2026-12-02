@@ -1,3 +1,4 @@
+#include "main/dll/savegame_load.h"
 #include "foxhollow_config.h"
 #define BADDIE_MOVE_STATUS_SIGNED
 
@@ -494,6 +495,15 @@ static inline void Player_ApplyStatusDamage(GameObject* obj, int param) {
 
     in2 = obj->extra;
     pc = in2->playerStatus;
+    {
+        int fhMul = fhConfigAmValue(FH_MOD_DAMAGE_TAKEN);
+        if (fhMul > 0 && fhMul < 3 && param > 0) {
+            param *= fhMul + 1;
+            if (param > 127) {
+                param = 127;
+            }
+        }
+    }
     v = pc->health;
     v -= param;
     if (v < 0) {
@@ -11095,6 +11105,7 @@ void objDoTeleportAnim(GameObject* obj) {
 }
 
 void playerDie(GameObject* obj) {
+    fhAchCount(FH_ACH_COUNTER_DEATHS);
     PlayerState* inner = obj->extra;
     ObjPlacement* setup;
     int variant;
@@ -13216,6 +13227,15 @@ void playerProcessHitResponse(GameObject* obj, PlayerState* inner, PlayerState* 
         }
         if (damage != 0) {
             {
+                int fhMul = fhConfigAmValue(FH_MOD_DAMAGE_TAKEN);
+                if (fhMul > 0 && fhMul < 3 && damage > 0) {
+                    damage *= fhMul + 1;
+                    if (damage > 127) {
+                        damage = 127;
+                    }
+                }
+            }
+            {
                 int v;
                 char* hb = obj->extra;
                 s8* hp = (s8*)((PlayerState*)hb)->playerStatus;
@@ -13824,6 +13844,15 @@ void playerUpdateVelocityFromMotion(GameObject* a, PlayerState* b, BaddieState* 
         if (b->flags3F0.b20) {
             f31v = f31v + b->waterCurrentVelA;
             f30v = f30v + b->waterCurrentVelB;
+        }
+        {
+            static const f32 sFhSpeedMul[4] = {1.0f, 1.25f, 1.5f, 2.0f};
+            int sp = fhConfigAmValue(FH_CHEAT_SPEED);
+            if (sp > 0 && sp < 4 && baddieState->controlMode == 2 && !b->flags3F0.b20 && !b->flags3F0.b08 &&
+                !b->flags3F0.b04 && !b->flags3F0.b02) {
+                f31v *= sFhSpeedMul[sp];
+                f30v *= sFhSpeedMul[sp];
+            }
         }
         v.rotX = b->yaw;
         v.rotY = 0;
@@ -15523,6 +15552,147 @@ void playerUpdateWhileTimeStopped(GameObject* obj) {
     }
 }
 
+
+static void playerApplyUnlockAll(GameObject* obj, PlayerState* inner, PlayerStatus* st) {
+    static const s8 sSpells[] = {0, 1, 3, 4, 7, 9, 10};
+    static const s16 sItemBits[] = {GAMEBIT_ITEM_FireflyLantern_Got, GAMEBIT_ITEM_50ScarabBag_Got,
+                                    GAMEBIT_ITEM_100ScarabBag_Got, GAMEBIT_ITEM_200ScarabBag_Got,
+                                    GAMEBIT_ITEM_MapSH_Got,  GAMEBIT_ITEM_MapNW_Got,  GAMEBIT_ITEM_MapLV_Got,
+                                    GAMEBIT_ITEM_MapMMP_Got, GAMEBIT_ITEM_MapCC_Got,  GAMEBIT_ITEM_MapVFP_Got,
+                                    GAMEBIT_ITEM_MapOFP_Got, GAMEBIT_ITEM_MapWM_Got,  GAMEBIT_ITEM_MapDIM_Got,
+                                    GAMEBIT_ITEM_MapCF_Got,  GAMEBIT_ITEM_MapWC_Got,  GAMEBIT_ITEM_MapDR_Got};
+    static const s16 sTrickyBits[] = {GAMEBIT_Tricky_Usable, GAMEBIT_ITEM_TrickyCall_Got,
+                                      GAMEBIT_ITEM_TrickyBall_Bought, GAMEBIT_ITEM_TrickyFlame_Got};
+    unsigned int i;
+    if (mainGetBit(GAMEBIT_STAFF_ACQUIRED)) {
+        for (i = 0; i < sizeof(sSpells) / sizeof(sSpells[0]); i++) {
+            if ((inner->staffUnlockedFlags & (1 << sSpells[i])) == 0 || !mainGetBit(gPlayerSpellGameBits[sSpells[i]])) {
+                playerSetHaveSpell(obj, sSpells[i], 1);
+            }
+        }
+    }
+    for (i = 0; i < sizeof(sItemBits) / sizeof(sItemBits[0]); i++) {
+        if (!mainGetBit(sItemBits[i])) {
+            mainSetBits(sItemBits[i], 1);
+        }
+    }
+    if (mainGetBit(GAMEBIT_IM_Done)) {
+        for (i = 0; i < sizeof(sTrickyBits) / sizeof(sTrickyBits[0]); i++) {
+            if (!mainGetBit(sTrickyBits[i])) {
+                mainSetBits(sTrickyBits[i], 1);
+            }
+        }
+    }
+    if (st->maxHealth < 0x1C) {
+        st->maxHealth = 0x1C;
+        st->health = 0x1C;
+    }
+    if (st->maxMagic < 100) {
+        playerAddMaxMagic(obj, 100 - st->maxMagic);
+    }
+}
+
+static void playerUpdateAchievements(GameObject* obj, PlayerStatus* st) {
+    static const s16 sBitAch[][2] = {
+        {0, GAMEBIT_STAFF_ACQUIRED},   {1, 0x2D},   {2, 0x107},  {3, 0x5CE},  {4, 0x40},   {5, 0x957},
+        {6, 0x5BD},  {7, 0xC55},  {8, 0x316},  {9, 0x29A},  {10, 0x8A0}, {11, 0xC70}, {12, 0xCB5},
+        {13, 0xCB7}, {14, 0x4E9}, {15, 0x5F3}, {16, 0x63C}, {17, 0x5F4}, {18, 0x123}, {19, 0x83B},
+        {20, 0x83C}, {21, 0x4B1}, {22, 0x91B},
+    };
+    static int sTick;
+    unsigned int i;
+    int tokens;
+    if ((sTick++ % 30) != 0 || isSaveGameLoading() || getCurUiDll() == 4 || fhCheatsActive()) {
+        return;
+    }
+    for (i = 0; i < sizeof(sBitAch) / sizeof(sBitAch[0]); i++) {
+        if (mainGetBit(sBitAch[i][1])) {
+            fhAchUnlock(sBitAch[i][0]);
+        }
+    }
+    if (st->money >= 200) {
+        fhAchUnlock(23);
+    }
+    if (st->maxMagic >= 50) {
+        fhAchUnlock(24);
+    }
+    if (st->maxHealth >= 0x1C) {
+        fhAchUnlock(25);
+    }
+    tokens = 0;
+    for (i = 0xDDC; i <= 0xDE4; i++) {
+        tokens += mainGetBit(i) ? 1 : 0;
+    }
+    if (tokens >= 9) {
+        fhAchUnlock(26);
+    }
+    if (fhAchCounter(FH_ACH_COUNTER_KILLS) >= 100) {
+        fhAchUnlock(27);
+    }
+    if (fhAchCounter(FH_ACH_COUNTER_KILLS) >= 500) {
+        fhAchUnlock(28);
+    }
+    if (fhAchCounter(FH_ACH_COUNTER_TRICKY_FED) >= 25) {
+        fhAchUnlock(29);
+    }
+    if (gSaveGameData[0x55D] >= 0xBB / 2) {
+        fhAchUnlock(30);
+    }
+    if (gSaveGameData[0x55D] >= 0xBB) {
+        fhAchUnlock(31);
+    }
+    if (mainGetBit(0x4B1) && fhConfigAmValue(FH_MOD_DAMAGE_TAKEN) != 0) {
+        fhAchUnlock(32);
+    }
+    if (fhAchCounter(FH_ACH_COUNTER_DEATHS) >= 1) {
+        fhAchUnlock(33);
+    }
+}
+
+static void playerApplyCheats(GameObject* obj, PlayerState* inner) {
+    PlayerStatus* st = inner->playerStatus;
+    if (st == NULL) {
+        return;
+    }
+    playerUpdateAchievements(obj, st);
+    {
+        static int sUnlockTick;
+        if (fhConfigAmValue(FH_MOD_UNLOCK_ALL) != 0 && (sUnlockTick++ % 60) == 0) {
+            playerApplyUnlockAll(obj, inner, st);
+        }
+    }
+    if (fhConfigAmValue(FH_CHEAT_INF_HEALTH) != 0 && st->health < st->maxHealth) {
+        st->health = st->maxHealth;
+    }
+    if (fhConfigAmValue(FH_CHEAT_INF_MAGIC) != 0 && st->magic < st->maxMagic) {
+        st->magic = st->maxMagic;
+    }
+    {
+        static int sResTick;
+        if (fhConfigAmValue(FH_CHEAT_MAX_RESOURCES) != 0 && (sResTick++ % 30) == 0) {
+            if (mainGetBit(GAMEBIT_ITEM_BombSpore_Count) < 7) {
+                mainSetBits(GAMEBIT_ITEM_BombSpore_Count, 7);
+            }
+            if (mainGetBit(GAMEBIT_ITEM_TrickyFood_Count) < 15) {
+                mainSetBits(GAMEBIT_ITEM_TrickyFood_Count, 15);
+            }
+            if (mainGetBit(GAMEBIT_ITEM_MoonSeed_Count) < 7) {
+                mainSetBits(GAMEBIT_ITEM_MoonSeed_Count, 7);
+            }
+            if (mainGetBit(GAMEBIT_ITEM_FireflyLantern_Got) && mainGetBit(GAMEBIT_ITEM_Firefly_Count) < 31) {
+                mainSetBits(GAMEBIT_ITEM_Firefly_Count, 31);
+                mainSetBits(GAMEBIT_ITEM_FireflyNotShown_Count, 31);
+            }
+        }
+    }
+    {
+        static int sScarabTick;
+        if (fhConfigAmValue(FH_CHEAT_MAX_RESOURCES) != 0 && st->money < 200 && (sScarabTick++ % 60) == 0) {
+            playerAddMoney(obj, 200);
+        }
+    }
+}
+
 void playerUpdate(GameObject* obj) {
     ObjModel* fhModelBefore = NULL;
     ObjModel* fhModelAfter = NULL;
@@ -15642,6 +15812,15 @@ void playerUpdate(GameObject* obj) {
     playerUpdateSurfaceResponse(obj, inner, inner, dt);
     playerUpdateVelocityFromMotion(obj, inner, &inner->baddie, dt);
     {
+        static const u16 sFhMoonBtn[4] = {0, PAD_TRIGGER_Z, PAD_BUTTON_UP, PAD_BUTTON_Y};
+        int mj = fhConfigAmValue(FH_CHEAT_MOON_JUMP);
+        if (mj > 0 && mj < 4 && (inner->buttonsHeld & sFhMoonBtn[mj]) != 0 &&
+            (inner->baddie.controlMode == 1 || inner->baddie.controlMode == 2) && !inner->flags3F0.b20 &&
+            obj->anim.velocityY < 1.2f) {
+            obj->anim.velocityY = 1.2f;
+        }
+    }
+    {
         f32 t = obj->anim.velocityX;
         obj->anim.velocityX = (t < -5.0f) ? -5.0f : ((t > 5.0f) ? 5.0f : t);
         t = obj->anim.velocityY;
@@ -15748,6 +15927,7 @@ void playerUpdate(GameObject* obj) {
     obj->anim.rotX = inner->targetYaw;
     objAudioDispatchEventMask(obj, inner->baddie.eventFlags, inner->animSoundId, inner->footPoints,
                               &inner->baddie.curvesCollision, inner->baddie.animSpeedA, 1.0f);
+    playerApplyCheats(obj, inner);
 }
 
 void objLoadPlayerFromSave(GameObject* obj) {

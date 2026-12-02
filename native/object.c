@@ -690,6 +690,44 @@ static int fhKrystalChainDelta(int joint, const f32* rootMtx, f32* outDelta) {
     return j < 0;
 }
 
+int fhKrystalFingerGripDelta(int joint, int upTo, f32* outDelta) {
+    ModelFileHeader* kf;
+    ModelFileHeader* ff;
+    int j;
+    int guard;
+    if (sFhKrystalModel == NULL || sFhKrystalSavedModel == NULL) {
+        return 0;
+    }
+    kf = sFhKrystalModel->file;
+    ff = sFhKrystalSavedModel->file;
+    if (joint < 0 || kf == NULL || ff == NULL || kf->jointData == NULL || ff->jointData == NULL ||
+        kf->jointCount != ff->jointCount || joint >= (int)kf->jointCount) {
+        return 0;
+    }
+    outDelta[0] = 0.0f;
+    outDelta[1] = 0.0f;
+    outDelta[2] = 0.0f;
+    j = joint;
+    for (guard = 0; j > 0 && j != upTo && guard < (int)kf->jointCount; guard++) {
+        const ModelBone* kb = (const ModelBone*)(kf->jointData + j * sizeof(ModelBone));
+        const ModelBone* fb = (const ModelBone*)(ff->jointData + j * sizeof(ModelBone));
+        const f32* pm;
+        f32 d[3];
+        if (kb->parent != fb->parent || kb->parent < 0) {
+            return 0;
+        }
+        pm = (const f32*)ObjModel_GetJointMatrix((u8*)sFhKrystalModel, kb->parent);
+        d[0] = fb->head[0] - kb->head[0];
+        d[1] = fb->head[1] - kb->head[1];
+        d[2] = fb->head[2] - kb->head[2];
+        outDelta[0] += pm[0] * d[0] + pm[1] * d[1] + pm[2] * d[2];
+        outDelta[1] += pm[4] * d[0] + pm[5] * d[1] + pm[6] * d[2];
+        outDelta[2] += pm[8] * d[0] + pm[9] * d[1] + pm[10] * d[2];
+        j = kb->parent;
+    }
+    return j == upTo;
+}
+
 static int fhKrystalSeqHandDelta(GameObject* obj, ObjModel* model, const f32* rootMtx, f32* outDelta) {
     PlayerState* inner;
     if (model != sFhKrystalModel || getCurSeqNo() == 0 || !fhKrystalIsActive(obj) || sFhKrystalSavedModel == NULL ||
@@ -1114,6 +1152,8 @@ static void fhKrystalRestore(GameObject* obj, int resync) {
     sFhKrystalSavedModel = NULL;
 }
 
+int gFhSeqHasVoice = 0;
+
 void fhKrystalSwapUpdate(void* objPtr) {
     GameObject* obj = (GameObject*)objPtr;
     int want;
@@ -1128,6 +1168,11 @@ void fhKrystalSwapUpdate(void* objPtr) {
         fhKrystalFreeModel();
     }
     want = fhConfigKrystalSwap() != 0;
+    if (getCurSeqNo() == 0) {
+        gFhSeqHasVoice = 0;
+    } else if (want && gFhSeqHasVoice && fhConfigAmValue(FH_OPT_KRYSTAL_CUTSCENE_FOX) == 0) {
+        want = 0;
+    }
     bank = obj->anim.bankIndex;
     if (sFhKrystalBank >= 0 && (!want || sFhKrystalBank != bank)) {
         fhKrystalRestore(obj, 1);

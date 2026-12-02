@@ -8,6 +8,7 @@
  * (trickySelectQueuedCommandTarget), plus small state accessors.
  */
 
+#include "foxhollow_config.h"
 #include "main/dll/partfx_interface.h"
 #include "main/vecmath.h"
 #include "main/objtype.h"
@@ -6423,6 +6424,9 @@ int tricky_SeqFn(GameObject* obj, int unused, ObjSeqState* animUpdate) {
             }
             break;
         case TRICKY_SEQUENCE_EVENT_STORE_ENERGY:
+            if (((TrickyState*)state)->pendingEnergy > ((TrickyState*)state)->stats->energy) {
+                fhAchCount(FH_ACH_COUNTER_TRICKY_FED);
+            }
             ((TrickyState*)state)->stats->energy = ((TrickyState*)state)->pendingEnergy;
             break;
         case TRICKY_SEQUENCE_EVENT_HIDE_SHADOW:
@@ -7010,6 +7014,13 @@ void Tricky_hitDetect(GameObject* obj) {
     }
 
 void Tricky_update(GameObject* obj) {
+    {
+        TrickyState* fhState = obj->extra;
+        if (fhState != NULL && fhState->stats != NULL && fhConfigAmValue(FH_CHEAT_TRICKY_FULL) != 0 &&
+            fhState->stats->energy < fhState->stats->maxEnergy) {
+            fhState->stats->energy = fhState->stats->maxEnergy;
+        }
+    }
     u8* state;
     TrickyState* trickyState;
     int found;

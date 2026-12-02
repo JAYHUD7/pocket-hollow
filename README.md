@@ -1,10 +1,13 @@
-# Pocket-Hollow v1.6.2 — Open Source Files
+# Pocket-Hollow v1.7.0 — Open Source Files
 
 Contains the Android launcher sources (`android/`) and all 66 modified native C/C++/header port files (`native/`), plus the native `CMakeLists.txt`.
 
 All new options live in the in-game Extra Options menu: press `L3 + R3` together, then use `L` / `R` to switch tabs. Settings are saved automatically.
 
-## What's New in v1.6.2
+## About 120 FPS
+A 120 FPS build was developed and tested, but it isn't really playable on phones yet: keeping it from overheating took underclocking the device and an active cooling fan, and it still ran hot. Since most phones are passively cooled and can't be underclocked, 120 FPS has been shelved and that work went into the 60 FPS build instead, with everything below added to the main release.
+
+## What's New in v1.7.0
 
 ### New Extra Options Tabs
 The Extra Options menu now has seven scrollable tabs: **Camera, Character, Controls, Cheats, Gameplay, Mods and Trophies**.

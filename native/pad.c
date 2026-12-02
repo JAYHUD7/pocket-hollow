@@ -328,44 +328,23 @@ u16 padGetTriggers(int port) {
 }
 
 u8 gFhForceAutoMashA = 0;
-static u32 sFhAutoMashReqFrame = 0xFFFFFFFFu;
-static u32 sFhAutoMashPhaseBase = 0;
-static int fhAutoMashEnabled(void) {
-    const char* holdAEnv = getenv("FOXHOLLOW_HOLD_A");
-    return !(holdAEnv && holdAEnv[0] == '0');
-}
 static u32 fhAutoMashAButton(int port) {
-    if (gFhForceAutoMashA != 0) {
-        gFhForceAutoMashA = 0;
-        if (sFhAutoMashReqFrame != gFhInputTraceFrame) {
-            if (sFhAutoMashReqFrame == 0xFFFFFFFFu || (u32)(gFhInputTraceFrame - sFhAutoMashReqFrame) > 1u ||
-                (gPadButtonsHeld[0] & PAD_BUTTON_A) == 0) {
-                sFhAutoMashPhaseBase = gFhInputTraceFrame;
-            }
-            sFhAutoMashReqFrame = gFhInputTraceFrame;
-        }
-    }
-    if (!fhAutoMashEnabled() || port != 0 || (gPadButtonsHeld[0] & PAD_BUTTON_A) == 0) {
-        sFhAutoMashPhaseBase = gFhInputTraceFrame + 1u;
+    static u32 sLastTick = 0xFFFFFFFFu;
+    static u8 sHoldCounter = 0;
+    static u32 sCachedPulse = 0;
+    u8 active = gFhForceAutoMashA;
+    gFhForceAutoMashA = 0;
+    const char* holdAEnv = getenv("FOXHOLLOW_HOLD_A"); if ((holdAEnv && holdAEnv[0] == '0') || port != 0 || active == 0 || (gPadButtonsHeld[0] & PAD_BUTTON_A) == 0) {
+        sHoldCounter = 0;
+        sCachedPulse = 0;
         return 0;
     }
-    if (sFhAutoMashReqFrame == 0xFFFFFFFFu || gFhInputTraceFrame != sFhAutoMashReqFrame) {
-        return 0;
+    if (sLastTick != gFhInputTraceFrame) {
+        sLastTick = gFhInputTraceFrame;
+        sHoldCounter++;
+        sCachedPulse = ((sHoldCounter % 2) == 1) ? PAD_BUTTON_A : 0;
     }
-    return (((gFhInputTraceFrame - sFhAutoMashPhaseBase) & 1u) == 0u) ? PAD_BUTTON_A : 0;
-}
-u32 fhAutoMashPulseA(void) {
-    if (joypadDisabled != 0 || gDvdErrorPauseActive != 0) {
-        return 0;
-    }
-    gFhForceAutoMashA = 1;
-    return fhAutoMashAButton(0);
-}
-u32 fhAutoMashHeldA(void) {
-    if (joypadDisabled != 0 || gDvdErrorPauseActive != 0 || !fhAutoMashEnabled()) {
-        return 0;
-    }
-    return gPadButtonsHeld[0] & PAD_BUTTON_A;
+    return sCachedPulse;
 }
 u32 getButtonsJustPressedIfNotBusy(int port) {
     if (port > 0) {

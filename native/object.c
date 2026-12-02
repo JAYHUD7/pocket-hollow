@@ -631,6 +631,7 @@ static void fhKrystalComputeHolster(GameObject* obj, ObjModel* fox, ObjModel* kr
         f32 kc = *(const f32*)(kv + 8 + i * 4);
         sFhKrystalHolster[i] = kc + (ap->pos[i] - fc) * scale;
     }
+    sFhKrystalHolster[2] += 2.0f;
     sFhKrystalHolsterValid = 1;
 }
 
@@ -647,26 +648,17 @@ int fhKrystalHolsterPos(void* parentPtr, int slot, f32* out) {
     return 1;
 }
 
-static int fhKrystalSeqHandDelta(GameObject* obj, ObjModel* model, const f32* rootMtx, f32* outDelta) {
+static int fhKrystalChainDelta(int joint, const f32* rootMtx, f32* outDelta) {
     ModelFileHeader* kf;
     ModelFileHeader* ff;
     const ModelBone* kb;
     const ModelBone* fb;
-    PlayerState* inner;
     f32 d[3];
-    int joint;
     int j;
     int guard;
-    if (model != sFhKrystalModel || getCurSeqNo() == 0 || !fhKrystalIsActive(obj) || sFhKrystalSavedModel == NULL ||
-        obj->extra == NULL || obj->anim.modelInstance == NULL || obj->anim.modelInstance->attachPoints == NULL ||
-        obj->anim.modelInstance->attachPointCount <= 0) {
+    if (sFhKrystalModel == NULL || sFhKrystalSavedModel == NULL) {
         return 0;
     }
-    inner = (PlayerState*)obj->extra;
-    if (inner->staffGrown == 0) {
-        return 0;
-    }
-    joint = obj->anim.modelInstance->attachPoints[0].joints[obj->anim.bankIndex];
     kf = sFhKrystalModel->file;
     ff = sFhKrystalSavedModel->file;
     if (joint < 0 || kf == NULL || ff == NULL || kf->jointData == NULL || ff->jointData == NULL ||
@@ -698,18 +690,403 @@ static int fhKrystalSeqHandDelta(GameObject* obj, ObjModel* model, const f32* ro
     return j < 0;
 }
 
+static int fhKrystalSeqHandDelta(GameObject* obj, ObjModel* model, const f32* rootMtx, f32* outDelta) {
+    PlayerState* inner;
+    if (model != sFhKrystalModel || getCurSeqNo() == 0 || !fhKrystalIsActive(obj) || sFhKrystalSavedModel == NULL ||
+        obj->extra == NULL || obj->anim.modelInstance == NULL || obj->anim.modelInstance->attachPoints == NULL ||
+        obj->anim.modelInstance->attachPointCount <= 0) {
+        return 0;
+    }
+    inner = (PlayerState*)obj->extra;
+    if (inner->staffGrown == 0) {
+        return 0;
+    }
+    return fhKrystalChainDelta(obj->anim.modelInstance->attachPoints[0].joints[obj->anim.bankIndex], rootMtx,
+                               outDelta);
+}
+
+static int fhKrystalJointForKey(GameObject* obj, int key) {
+    ObjDef* def = obj->anim.modelInstance;
+    int stride;
+    int i;
+    if (def == NULL || def->jointData == NULL || obj->anim.bankIndex < 0) {
+        return -1;
+    }
+    stride = def->modelCount + 1;
+    for (i = 0; i < (int)def->jointCount; i++) {
+        const u8* e = (const u8*)def->jointData + i * stride;
+        if (e[0] == key) {
+            int jj = e[1 + obj->anim.bankIndex];
+            return jj == 0xff ? -1 : jj;
+        }
+    }
+    return -1;
+}
+
+extern GameObject* gPlayerPathObject;
+extern GameObject* gPlayerEggObject;
+extern GameObject* gPlayerStaffObject;
+
+int fhKrystalPropRetarget(void* parentPtr, void* childPtr, int joint, f32* outDelta) {
+    GameObject* parent = (GameObject*)parentPtr;
+    GameObject* child = (GameObject*)childPtr;
+    f32 rootMtx[16];
+    f32 dJ[3];
+    f32 dH[3];
+    f32 jf[3];
+    f32 hf[3];
+    f32 v[3];
+    const f32* mj;
+    const f32* mh;
+    const f32* m0;
+    f32 dist;
+    f32 len;
+    f32 w;
+    int head;
+    if (child == NULL || joint < 0 || getCurSeqNo() == 0 || !fhKrystalIsActive(parent) ||
+        child == gPlayerPathObject || child == gPlayerEggObject || child == gPlayerStaffObject) {
+        return 0;
+    }
+    head = fhKrystalJointForKey(parent, 9);
+    if (head < 0 || head == joint) {
+        return 0;
+    }
+    Obj_BuildWorldTransformMatrix(parent, rootMtx, 0);
+    if (!fhKrystalChainDelta(joint, rootMtx, dJ) || !fhKrystalChainDelta(head, rootMtx, dH)) {
+        return 0;
+    }
+    mj = (const f32*)ObjModel_GetJointMatrix((u8*)sFhKrystalModel, joint);
+    mh = (const f32*)ObjModel_GetJointMatrix((u8*)sFhKrystalModel, head);
+    m0 = (const f32*)ObjModel_GetJointMatrix((u8*)sFhKrystalModel, 0);
+    jf[0] = mj[3] + dJ[0];
+    jf[1] = mj[7] + dJ[1];
+    jf[2] = mj[11] + dJ[2];
+    hf[0] = mh[3] + dH[0];
+    hf[1] = mh[7] + dH[1];
+    hf[2] = mh[11] + dH[2];
+    v[0] = jf[0] - hf[0];
+    v[1] = jf[1] - hf[1];
+    v[2] = jf[2] - hf[2];
+    dist = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    v[0] = mh[3] - m0[3];
+    v[1] = mh[7] - m0[7];
+    v[2] = mh[11] - m0[11];
+    len = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    if (len <= 0.0f) {
+        return 0;
+    }
+    w = (0.5f * len - dist) / (0.25f * len);
+    if (w <= 0.0f) {
+        return 0;
+    }
+    if (w > 1.0f) {
+        w = 1.0f;
+    }
+    outDelta[0] = w * (dJ[0] - dH[0]);
+    outDelta[1] = w * (dJ[1] - dH[1]);
+    outDelta[2] = w * (dJ[2] - dH[2]);
+    return 1;
+}
+
 void fhKrystalApplySeqBodyShift(GameObject* obj, ObjModel* model, const f32* rootMtx) {
     f32 delta[3];
     int i;
     if (obj == NULL || rootMtx == NULL || !fhKrystalSeqHandDelta(obj, model, rootMtx, delta)) {
         return;
     }
+    delta[1] = 0.0f;
     for (i = 0; i < (int)model->file->jointCount; i++) {
         f32* m = (f32*)ObjModel_GetJointMatrix((u8*)model, i);
         m[3] += delta[0];
         m[7] += delta[1];
         m[11] += delta[2];
     }
+}
+
+#define FH_KRYSTAL_STAFF_MAX_JOINTS 32
+
+static int fhKrystalAffineInverse(const f32* m, f32* out) {
+    f32 a = m[0], b = m[1], c = m[2];
+    f32 d = m[4], e = m[5], f = m[6];
+    f32 g = m[8], h = m[9], k = m[10];
+    f32 A = e * k - f * h;
+    f32 B = f * g - d * k;
+    f32 C = d * h - e * g;
+    f32 det = a * A + b * B + c * C;
+    f32 inv;
+    if (det > -1.0e-12f && det < 1.0e-12f) {
+        return 0;
+    }
+    inv = 1.0f / det;
+    out[0] = A * inv;
+    out[1] = (c * h - b * k) * inv;
+    out[2] = (b * f - c * e) * inv;
+    out[4] = B * inv;
+    out[5] = (a * k - c * g) * inv;
+    out[6] = (c * d - a * f) * inv;
+    out[8] = C * inv;
+    out[9] = (b * g - a * h) * inv;
+    out[10] = (a * e - b * d) * inv;
+    out[3] = -(out[0] * m[3] + out[1] * m[7] + out[2] * m[11]);
+    out[7] = -(out[4] * m[3] + out[5] * m[7] + out[6] * m[11]);
+    out[11] = -(out[8] * m[3] + out[9] * m[7] + out[10] * m[11]);
+    return 1;
+}
+
+static void fhKrystalAffineMul(const f32* l, const f32* r, f32* out) {
+    f32 t[12];
+    int row;
+    for (row = 0; row < 3; row++) {
+        const f32* lr = l + row * 4;
+        t[row * 4 + 0] = lr[0] * r[0] + lr[1] * r[4] + lr[2] * r[8];
+        t[row * 4 + 1] = lr[0] * r[1] + lr[1] * r[5] + lr[2] * r[9];
+        t[row * 4 + 2] = lr[0] * r[2] + lr[1] * r[6] + lr[2] * r[10];
+        t[row * 4 + 3] = lr[0] * r[3] + lr[1] * r[7] + lr[2] * r[11] + lr[3];
+    }
+    memcpy(out, t, sizeof(t));
+}
+
+static int fhKrystalJointInSubtree(ModelFileHeader* hf, int j, int top) {
+    int guard;
+    for (guard = 0; j >= 0 && guard < (int)hf->jointCount; guard++) {
+        if (j == top) {
+            return 1;
+        }
+        j = ((const ModelBone*)(hf->jointData + j * sizeof(ModelBone)))->parent;
+    }
+    return 0;
+}
+
+void fhKrystalStraightenStowedStaff(void* modelPtr, int stowed) {
+    ObjModel* model = (ObjModel*)modelPtr;
+    ModelFileHeader* hf;
+    const f32* j0;
+    f32 j0inv[12];
+    f32 local[12];
+    f32 tx[2];
+    f32 ty[2];
+    int tops[2];
+    int count = 0;
+    int n;
+    int top;
+    int k;
+    int i;
+    if (model == NULL || !stowed) {
+        return;
+    }
+    hf = model->file;
+    if (hf == NULL || hf->jointData == NULL) {
+        return;
+    }
+    n = hf->jointCount;
+    if (n <= 1 || n > FH_KRYSTAL_STAFF_MAX_JOINTS) {
+        return;
+    }
+    j0 = (const f32*)ObjModel_GetJointMatrix((u8*)model, 0);
+    if (!fhKrystalAffineInverse(j0, j0inv)) {
+        return;
+    }
+    for (top = 1; top < n && count < 2; top++) {
+        if (((const ModelBone*)(hf->jointData + top * sizeof(ModelBone)))->parent != 0) {
+            continue;
+        }
+        fhKrystalAffineMul(j0inv, (const f32*)ObjModel_GetJointMatrix((u8*)model, top), local);
+        tops[count] = top;
+        tx[count] = local[3];
+        ty[count] = local[7];
+        count++;
+    }
+    if (count != 2) {
+        return;
+    }
+    for (k = 0; k < 2; k++) {
+        f32 wantX;
+        f32 wantY;
+        f32 dx;
+        f32 dy;
+        f32 w0;
+        f32 w1;
+        f32 w2;
+        wantX = 0.5f * (tx[0] + tx[1]);
+        wantY = 0.5f * (ty[0] + ty[1]);
+        dx = wantX - tx[k];
+        dy = wantY - ty[k];
+        w0 = j0[0] * dx + j0[1] * dy;
+        w1 = j0[4] * dx + j0[5] * dy;
+        w2 = j0[8] * dx + j0[9] * dy;
+        for (i = tops[k]; i < n; i++) {
+            if (fhKrystalJointInSubtree(hf, i, tops[k])) {
+                f32* m = (f32*)ObjModel_GetJointMatrix((u8*)model, i);
+                m[3] += w0;
+                m[7] += w1;
+                m[11] += w2;
+            }
+        }
+    }
+}
+
+#define FH_KRYSTAL_FLAP_JOINT 34
+#define FH_KRYSTAL_FLAP_COUNT 2
+static u8 sFhKrystalFlapForeign[FH_KRYSTAL_FLAP_COUNT];
+static f32 sFhKrystalFlapPin[FH_KRYSTAL_FLAP_COUNT];
+
+void fhKrystalNoteAnimRow(const ModelFileHeader* file, const u8* row, int channelCount) {
+    int i;
+    if (file == NULL || row == NULL) {
+        return;
+    }
+    for (i = 0; i < FH_KRYSTAL_FLAP_COUNT; i++) {
+        int j = FH_KRYSTAL_FLAP_JOINT + i;
+        if (j < (int)file->jointCount && (row[j] != j || row[j] >= channelCount)) {
+            sFhKrystalFlapForeign[i] = 1;
+        }
+    }
+}
+
+#ifdef __ANDROID__
+#include <android/log.h>
+#define FH_KFIX_LOG(...) __android_log_print(ANDROID_LOG_INFO, "fhkdiag", __VA_ARGS__)
+#else
+#include <stdio.h>
+#define FH_KFIX_LOG(...) fprintf(stderr, __VA_ARGS__)
+#endif
+#define FH_KRYSTAL_MAX_JOINTS 64
+static Mtx sFhKrystalLastLocal[FH_KRYSTAL_MAX_JOINTS];
+static u8 sFhKrystalLastLocalValid[FH_KRYSTAL_MAX_JOINTS];
+
+static f32 fhKrystalMtxMaxColScale2(const f32* m) {
+    f32 best = 0.0f;
+    int c;
+    for (c = 0; c < 3; c++) {
+        f32 s = m[c] * m[c] + m[4 + c] * m[4 + c] + m[8 + c] * m[8 + c];
+        if (s > best) {
+            best = s;
+        }
+    }
+    return best;
+}
+
+static int fhKrystalJointMtxBad(const f32* m, const f32* root, const f32* parent, const ModelBone* bone) {
+    int q;
+    for (q = 0; q < 12; q++) {
+        if (!(m[q] == m[q]) || m[q] > 1.0e6f || m[q] < -1.0e6f) {
+            return 1;
+        }
+    }
+    if (root != NULL) {
+        f32 s2 = fhKrystalMtxMaxColScale2(root);
+        if (fhKrystalMtxMaxColScale2(m) > 9.0f * s2) {
+            return 2;
+        }
+        if (parent != NULL && bone != NULL) {
+            f32 h2 = bone->head[0] * bone->head[0] + bone->head[1] * bone->head[1] + bone->head[2] * bone->head[2];
+            f32 dx = m[3] - parent[3];
+            f32 dy = m[7] - parent[7];
+            f32 dz = m[11] - parent[11];
+            f32 lim = 2.0f * sqrtf(h2) + 2.0f;
+            if (dx * dx + dy * dy + dz * dz > lim * lim * s2) {
+                return 3;
+            }
+        }
+    }
+    return 0;
+}
+
+static void fhKrystalSanitizeJoints(ObjModel* model) {
+    ModelFileHeader* file = model->file;
+    int n = (int)file->jointCount;
+    const f32* root;
+    int j;
+    if (n > FH_KRYSTAL_MAX_JOINTS) {
+        n = FH_KRYSTAL_MAX_JOINTS;
+    }
+    root = (const f32*)ObjModel_GetJointMatrix((u8*)model, 0);
+    if (fhKrystalJointMtxBad(root, NULL, NULL, NULL)) {
+        return;
+    }
+    for (j = 1; j < n; j++) {
+        const ModelBone* bone = (const ModelBone*)(file->jointData + j * sizeof(ModelBone));
+        int p = bone->parent;
+        f32* m;
+        f32* pm;
+        Mtx inv;
+        int why;
+        if (p < 0 || p >= j) {
+            continue;
+        }
+        m = (f32*)ObjModel_GetJointMatrix((u8*)model, j);
+        pm = (f32*)ObjModel_GetJointMatrix((u8*)model, p);
+        why = fhKrystalJointMtxBad(m, root, pm, bone);
+        if (why != 0) {
+            FH_KFIX_LOG("FIX j=%d why=%d m=(%.2f,%.2f,%.2f,%.2f | %.2f,%.2f,%.2f,%.2f | %.2f,%.2f,%.2f,%.2f)", j, why,
+                        m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11]);
+        }
+        if (why == 0) {
+            if (PSMTXInverse((MtxPtr)pm, inv) != 0) {
+                PSMTXConcat(inv, (MtxPtr)m, sFhKrystalLastLocal[j]);
+                sFhKrystalLastLocalValid[j] = 1;
+            }
+            continue;
+        }
+        if (!sFhKrystalLastLocalValid[j]) {
+            PSMTXTrans(sFhKrystalLastLocal[j], bone->head[0], bone->head[1], bone->head[2]);
+            sFhKrystalLastLocalValid[j] = 1;
+        }
+        PSMTXConcat((MtxPtr)pm, sFhKrystalLastLocal[j], (MtxPtr)m);
+    }
+}
+
+void fhKrystalPinFlapJoints(ObjModel* model) {
+    const f32* m0;
+    f32 step;
+    int i;
+    if (model == NULL || model != sFhKrystalModel || model->file == NULL || model->file->jointData == NULL ||
+        (int)model->file->jointCount < FH_KRYSTAL_FLAP_JOINT + FH_KRYSTAL_FLAP_COUNT) {
+        sFhKrystalFlapForeign[0] = 0;
+        sFhKrystalFlapForeign[1] = 0;
+        return;
+    }
+    step = 0.15f * (timeDelta > 0.0f ? timeDelta : 1.0f);
+    m0 = (const f32*)ObjModel_GetJointMatrix((u8*)model, 0);
+    for (i = 0; i < FH_KRYSTAL_FLAP_COUNT; i++) {
+        int j = FH_KRYSTAL_FLAP_JOINT + i;
+        const ModelBone* bone = (const ModelBone*)(model->file->jointData + j * sizeof(ModelBone));
+        f32* m;
+        f32 rest[12];
+        f32 w;
+        int bad = 0;
+        int q;
+        if (sFhKrystalFlapForeign[i]) {
+            sFhKrystalFlapPin[i] = 1.0f;
+        } else if (sFhKrystalFlapPin[i] > 0.0f) {
+            sFhKrystalFlapPin[i] -= step;
+            if (sFhKrystalFlapPin[i] < 0.0f) {
+                sFhKrystalFlapPin[i] = 0.0f;
+            }
+        }
+        sFhKrystalFlapForeign[i] = 0;
+        m = (f32*)ObjModel_GetJointMatrix((u8*)model, j);
+        for (q = 0; q < 12; q++) {
+            if (!(m[q] == m[q]) || m[q] > 1.0e6f || m[q] < -1.0e6f) {
+                bad = 1;
+            }
+        }
+        w = bad ? 1.0f : sFhKrystalFlapPin[i];
+        if (w <= 0.0f) {
+            continue;
+        }
+        for (q = 0; q < 3; q++) {
+            const f32* r = m0 + q * 4;
+            rest[q * 4 + 0] = r[0];
+            rest[q * 4 + 1] = r[1];
+            rest[q * 4 + 2] = r[2];
+            rest[q * 4 + 3] = r[3] + r[0] * bone->head[0] + r[1] * bone->head[1] + r[2] * bone->head[2];
+        }
+        for (q = 0; q < 12; q++) {
+            m[q] = w >= 1.0f ? rest[q] : m[q] + (rest[q] - m[q]) * w;
+        }
+    }
+    fhKrystalSanitizeJoints(model);
 }
 
 static void fhKrystalMatchHitVolumes(ObjModel* fox, ObjModel* krystal) {
@@ -789,6 +1166,13 @@ static void fhKrystalOnObjectFree(GameObject* obj) {
     }
     fhKrystalRestore(obj, 0);
     fhKrystalFreeModel();
+}
+
+static int fhKrystalActorModelId(ObjModelInstance* def, int id) {
+    if (id == 1 && def != NULL && def->dllId == 198 && fhConfigKrystalSwap() != 0) {
+        return 1256;
+    }
+    return id;
 }
 
 ObjModel* Obj_GetActiveModel(GameObject* obj) {
@@ -2013,13 +2397,13 @@ void* loadCharacter(s16* data, int flags, int arg2, int arg3, void* parent, int 
     if (loadFlags & OBJLOAD_FLAG_INDEXED_MODEL) {
         i = (loadFlags >> 0xb) & 0xf;
         if (i < count) {
-            models[i] = ObjModel_Load(-modelDef->modelFileIds[i], loadFlags, &size);
+            models[i] = ObjModel_Load(-fhKrystalActorModelId(modelDef, modelDef->modelFileIds[i]), loadFlags, &size);
             offsets[i] = total;
             total += size;
         }
     } else if (!(loadFlags & OBJLOAD_FLAG_SINGLE_MODEL)) {
         for (; i < count; i++) {
-            models[i] = ObjModel_Load(-modelDef->modelFileIds[i], loadFlags, &size);
+            models[i] = ObjModel_Load(-fhKrystalActorModelId(modelDef, modelDef->modelFileIds[i]), loadFlags, &size);
             offsets[i] = total;
             total += size;
         }

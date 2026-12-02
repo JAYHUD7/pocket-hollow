@@ -579,7 +579,7 @@ int Sfx_ReadTriggerParams(SfxTriggerFull* trigger, u16* outSfxId, u8* outVol, f3
         idx = trigger->f_curIdx;
     } else {
         idx = 0;
-        while (selector > trigger->weights[idx]) {
+        while (idx < (int)trigger->f_count - 1 && selector > trigger->weights[idx]) {
             selector -= trigger->weights[idx];
             idx++;
         }

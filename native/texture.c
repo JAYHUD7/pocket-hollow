@@ -434,13 +434,13 @@ void textureUpdateAnimationFrame(const Texture* texture, u32* node, s32* cnt)
     else if (a == 0)
     {
         *cnt += texture->animationFrameStep * framesThisStep;
-        while (*cnt >= texture->animationFrameCount)
+        while (texture->animationFrameCount > 0 && *cnt >= texture->animationFrameCount)
             *cnt -= texture->animationFrameCount;
     }
     else
     {
         *cnt -= texture->animationFrameStep * framesThisStep;
-        while (*cnt < 0)
+        while (texture->animationFrameCount > 0 && *cnt < 0)
             *cnt += texture->animationFrameCount;
     }
 }

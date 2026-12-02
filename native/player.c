@@ -3447,7 +3447,7 @@ int playerStateStaffLiftRock(GameObject* obj, PlayerState* state, f32 fv) {
     case 0xb1: {
         setAButtonIcon(2);
         staffactivated_setLiftHeight(gPlayerInteractTarget, 0);
-        if ((inner->buttonsJustPressed & 0x100) != 0 || fhAutoMashHeldA() != 0) {
+        if ((inner->buttonsJustPressed & 0x100) != 0) {
             buttonDisable(0, PAD_BUTTON_A);
             gPlayerLiftRockPullAccum = 10.0f;
             ObjAnim_SetCurrentMove(obj, 0xac, 0.0f, 0);
@@ -3472,7 +3472,7 @@ int playerStateStaffLiftRock(GameObject* obj, PlayerState* state, f32 fv) {
         f32 prog;
         setAButtonIcon(2);
         gPlayerLiftRockPullAccum -= 1.0f;
-        if (((inner->buttonsJustPressedIfNotBusy | fhAutoMashPulseA()) & PAD_BUTTON_A) != 0 || getCurSeqNo() != 0) {
+        if ((inner->buttonsJustPressedIfNotBusy & PAD_BUTTON_A) != 0 || getCurSeqNo() != 0) {
             buttonDisable(0, PAD_BUTTON_A);
             gPlayerStaffSfxTimer = gPlayerStaffSfxTimer - fv;
             if (gPlayerStaffSfxTimer < 0.0f) {
@@ -6577,6 +6577,11 @@ int playerStateClimbUpFromWall(GameObject* obj, PlayerState* state) {
     return 0;
 }
 
+static f32 sFhKrystalClimbBaseY = 0.0f;
+static f32 sFhKrystalClimbExtraY = 0.0f;
+static f32 sFhKrystalClimbRootStartY = 0.0f;
+static f32 sFhKrystalClimbRootEndY = 0.0f;
+
 int playerStateClimbWall(GameObject* obj, PlayerState* stateArg) {
     int mask;
     int movingUp;
@@ -6778,6 +6783,17 @@ int playerStateClimbWall(GameObject* obj, PlayerState* stateArg) {
                 }
                 Object_ObjAnimSetMove(obj, lbl_80332F48[gPlayerCurrentMoveId], 0.0f, 1);
                 ObjModel_SampleJointTransform(model, 1, 0, 1.0f, obj->anim.rootMotionScale, out1, tmp);
+                sFhKrystalClimbBaseY = obj->anim.localPosY;
+                sFhKrystalClimbExtraY = 0.0f;
+                if (fhKrystalIsActive(obj) && (movingUp != 0 || movingDown != 0) &&
+                    (out1[1] > 0.5f || out1[1] < -0.5f)) {
+                    f32 r0[3];
+                    s16 r0Rot[3];
+                    ObjModel_SampleJointTransform(model, 1, 0, 0.0f, obj->anim.rootMotionScale, r0, r0Rot);
+                    sFhKrystalClimbRootStartY = r0[1];
+                    sFhKrystalClimbRootEndY = out1[1];
+                    sFhKrystalClimbExtraY = (out1[1] < 0.0f) ? -6.87f : 6.87f;
+                }
                 obj->anim.activeMove = -1;
                 inner->moveOffsetX = inner->slopeTangentX * -out1[0];
                 inner->moveOffsetY = out1[1];
@@ -6874,8 +6890,10 @@ int playerStateClimbWall(GameObject* obj, PlayerState* stateArg) {
                         obj->anim.currentMoveProgress = oldSpd;
                     }
                     ph = 0.006f;
+                    sFhKrystalClimbExtraY = 0.0f;
                 }
             } else {
+                sFhKrystalClimbExtraY = 0.0f;
                 obj->anim.localPosY = inner->savedPosY;
                 {
                     s16 ns;
@@ -6908,10 +6926,23 @@ int playerStateClimbWall(GameObject* obj, PlayerState* stateArg) {
             ObjAnim_SetCurrentMove(obj, lbl_80332F48[cur], 0.0f, 1);
         }
     }
+    if (sFhKrystalClimbExtraY != 0.0f) {
+        if (fhKrystalIsActive(obj) && gPlayerCurrentMoveId != 0x15 && gPlayerCurrentMoveId != 0x16) {
+            obj->anim.localPosY = sFhKrystalClimbBaseY - sFhKrystalClimbRootStartY +
+                                  (sFhKrystalClimbExtraY - (sFhKrystalClimbRootEndY - sFhKrystalClimbRootStartY)) *
+                                      obj->anim.currentMoveProgress;
+        } else {
+            sFhKrystalClimbExtraY = 0.0f;
+        }
+    }
     {
         f32 sp = obj->anim.currentMoveProgress;
+        f32 camY = inner->moveOffsetY * sp + obj->anim.localPosY;
+        if (sFhKrystalClimbExtraY != 0.0f) {
+            camY = sFhKrystalClimbBaseY + sFhKrystalClimbExtraY * sp;
+        }
         (*gCameraInterface)
-            ->overridePos(inner->moveOffsetX * sp + obj->anim.localPosX, inner->moveOffsetY * sp + obj->anim.localPosY,
+            ->overridePos(inner->moveOffsetX * sp + obj->anim.localPosX, camY,
                           inner->moveOffsetZ * sp + obj->anim.localPosZ);
     }
     playerRefreshCollisionState(obj, inner, 5);

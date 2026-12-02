@@ -1,4 +1,10 @@
 int fhKrystalHolsterPos(void* parent, int slot, float* out);
+int fhKrystalPropRetarget(void* parent, void* child, int joint, float* outDelta);
+void fhKrystalStraightenStowedStaff(void* model, int stowed);
+int fhKrystalIsActive(void* objPtr);
+static void* sFhKrystalStowedChild = 0;
+static void* sFhKrystalStaffChild = 0;
+static int sFhKrystalStaffStowed = 0;
 #include "foxhollow_config.h"
 #include "game/objects/object.h"
 #include "main/texture.h"
@@ -2295,6 +2301,9 @@ void modelDoRenderInstrs(GameObject* obj, GameObject* obj2, u8* m, u8 passMask) 
             model_multMtxs((u8*)am, wm);
         }
     }
+    if (sFhKrystalStowedChild != 0 && (void*)obj == sFhKrystalStowedChild) {
+        fhKrystalStraightenStowedStaff((void*)am, sFhKrystalStaffStowed);
+    }
     modelInitMtxs((ModelFileHeader*)m, (ObjModel*)am);
     modelRenderInstrsState_init((ModelRenderInstrsState*)&bs, ((ModelFileHeader*)m)->instrs,
                                 ((ModelFileHeader*)m)->instrsBitLenWords << 3,
@@ -2688,6 +2697,7 @@ static void objRenderChild(GameObject* child, GameObject* parent, u8 isShadow) {
     f32 m2[16];
     f32 dx, dz;
     int off;
+    int stowedKrystal = 0;
     f32* mtx;
     if (child->anim.rootMotionScale == 0.0f) {
         curObjMtx = 0;
@@ -2708,6 +2718,7 @@ static void objRenderChild(GameObject* child, GameObject* parent, u8 isShadow) {
         {
             f32 kpos[3];
             if (fhKrystalHolsterPos((void*)parent, child->objectFlags & 7, kpos)) {
+                stowedKrystal = 1;
                 blk.x = kpos[0];
                 blk.y = kpos[1];
                 blk.z = kpos[2];
@@ -2717,7 +2728,18 @@ static void objRenderChild(GameObject* child, GameObject* parent, u8 isShadow) {
             Obj_BuildWorldTransformMatrix(parent, wm, 0);
             mtx = wm;
         } else {
+            f32 kd[3];
             mtx = (f32*)ObjModel_GetJointMatrix((u8*)pmodel, j);
+            if (fhKrystalPropRetarget((void*)parent, (void*)child, j, kd)) {
+                int q;
+                for (q = 0; q < 12; q++) {
+                    wm[q] = mtx[q];
+                }
+                wm[3] += kd[0];
+                wm[7] += kd[1];
+                wm[11] += kd[2];
+                mtx = wm;
+            }
         }
     }
     if (OBJPRINT_MODEL_DEF(child)->renderFlags & 8) {
@@ -2769,7 +2791,14 @@ static void objRenderChild(GameObject* child, GameObject* parent, u8 isShadow) {
         curObjMtx = (MtxPtr)m2;
         if (isShadow == 0) {
             child->objectFlags |= OBJECT_OBJFLAG_RENDERED;
+            if (stowedKrystal) {
+                sFhKrystalStaffChild = (void*)child;
+            }
+            sFhKrystalStaffStowed = stowedKrystal;
+            sFhKrystalStowedChild =
+                (child == sFhKrystalStaffChild && fhKrystalIsActive((void*)parent)) ? (void*)child : 0;
             objRenderModel((GameObject*)child);
+            sFhKrystalStowedChild = 0;
         } else {
             objRenderShadow(child);
         }

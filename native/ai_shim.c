@@ -213,12 +213,18 @@ void fhAIPump(void) {
   aiUpdateMuteToggle();
 #endif
   aiPumpStream();
+  int fhGuard = 64;
   while (sDmaRunning != 0 && sOutputStream != NULL && dmaQueued < AI_DMA_QUEUE_BYTES) {
     AIDCallback callback;
 
+    if (--fhGuard < 0) {
+      break;
+    }
     if (sOutputStream != NULL && sDmaStartAddr != 0 && sDmaLength != 0) {
       SDL_PutAudioStreamData(sOutputStream, (const void*)sDmaStartAddr, (int)sDmaLength);
       dmaQueued += sDmaLength;
+    } else if (sDmaCallback == NULL) {
+      break;
     }
     callback = sDmaCallback;
     if (callback != NULL) {

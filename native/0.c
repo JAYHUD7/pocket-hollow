@@ -1703,7 +1703,7 @@ void drawViewFinderHud(void)
             headingOffset = headingOffset / lbl_803DBAE8;
             tickX = (f32)(320.0 + headingOffset * viewScale);
             heading = -headingIndex;
-            while (tickX > 0.0f)
+            while (tickSpacing > 0.0f && tickX > 0.0f)
             {
                 tickX -= tickSpacing;
                 heading--;

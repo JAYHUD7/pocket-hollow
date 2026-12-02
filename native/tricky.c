@@ -5657,6 +5657,9 @@ u32 tricky_substateWaitQueuedMove(GameObject* obj, TrickyState* trickyState) {
     return 1;
 }
 
+#define FH_TRICKY_FOLLOW_RADIUS 50.0f
+#define FH_TRICKY_HEEL_RADIUS 35.0f
+
 u32 tricky_substateReturnToHeel(GameObject* obj, TrickyState* trickyState) {
     int val;
 
@@ -5664,7 +5667,7 @@ u32 tricky_substateReturnToHeel(GameObject* obj, TrickyState* trickyState) {
     if (val != 0) {
         return 1;
     }
-    val = trickyUpdateMovementState(obj, 20.0f, (TrickyState*)trickyState);
+    val = trickyUpdateMovementState(obj, FH_TRICKY_HEEL_RADIUS, (TrickyState*)trickyState);
     if (val == 1) {
         if (0.0f == trickyState->cooldownA) {
             trickyState->substate = 0;
@@ -5701,13 +5704,13 @@ int tricky_substateFollowIdle(GameObject* obj, TrickyState* state) {
             mm = -1;
             state->commandPhase = mm;
         }
-        threshold = 30.0f;
+        threshold = FH_TRICKY_FOLLOW_RADIUS;
     } else {
         if ((state->stateFlags & 0x20000) != 0) {
             state->commandPhase = 0;
             state->stateFlags = state->stateFlags & ~0x20000LL;
         }
-        threshold = 20.0f;
+        threshold = FH_TRICKY_HEEL_RADIUS;
     }
     result = trickyUpdateMovementState(obj, threshold, state);
     if (result != 1) {

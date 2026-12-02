@@ -1,8 +1,4 @@
 #include <time.h>
-#include <errno.h>
-#if defined(__linux__) || defined(__ANDROID__)
-#include <sys/prctl.h>
-#endif
 #include <dolphin/types.h>
 #include <dolphin/vi.h>
 #include <aurora/aurora.h>
@@ -42,33 +38,6 @@ void fhGXCompleteFrame(void);
 
 enum { VI_RETRACE_DEFAULT_HZ = 60 };
 
-static Uint64 fh_mono_ns(void) {
-  struct timespec ts;
-  clock_gettime(CLOCK_MONOTONIC, &ts);
-  return (Uint64)ts.tv_sec * 1000000000ULL + (Uint64)ts.tv_nsec;
-}
-
-static void fh_sleep_until_ns(Uint64 deadline) {
-  struct timespec ts;
-#if defined(__linux__) || defined(__ANDROID__)
-  static int sSlackSet = 0;
-  if (!sSlackSet) {
-    sSlackSet = 1;
-    prctl(PR_SET_TIMERSLACK, 50000UL, 0, 0, 0);
-  }
-  ts.tv_sec = (time_t)(deadline / 1000000000ULL);
-  ts.tv_nsec = (long)(deadline % 1000000000ULL);
-  while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) == EINTR) {
-  }
-#else
-  Uint64 now = fh_mono_ns();
-  if (deadline > now) {
-    SDL_DelayPrecise(deadline - now);
-  }
-  (void)ts;
-#endif
-}
-
 static void wait_for_retrace_deadline(void) {
   const int limit = fhConfigFrameLimit();
   Uint64 periodNs;
@@ -80,18 +49,28 @@ static void wait_for_retrace_deadline(void) {
   }
 
   periodNs = SDL_NS_PER_SECOND / (Uint64)(limit > 0 ? limit : VI_RETRACE_DEFAULT_HZ);
-  now = fh_mono_ns();
+  now = SDL_GetTicksNS();
 
   if (sNextRetraceNs == 0) {
     sNextRetraceNs = now + periodNs;
   } else if (now >= sNextRetraceNs + periodNs) {
+    /* Do not run several retraces back-to-back after a long host stall. */
     sNextRetraceNs = now + periodNs;
   }
 
   const Uint64 deadline = sNextRetraceNs;
   sNextRetraceNs += periodNs;
-  if (now < deadline) {
-    fh_sleep_until_ns(deadline);
+  while (now < deadline) {
+    Uint64 rem = deadline - now;
+    if (rem > 2500000ULL) {
+      struct timespec ts = { 0, 1000000L };
+      nanosleep(&ts, NULL);
+    } else {
+#if defined(__aarch64__)
+      __asm__ __volatile__("yield" ::: "memory");
+#endif
+    }
+    now = SDL_GetTicksNS();
   }
 }
 
@@ -146,7 +125,6 @@ void VIWaitForRetrace(void) {
   wait_for_retrace_deadline();
   pump_events();
   while (!aurora_begin_frame()) {
-    fh_sleep_until_ns(fh_mono_ns() + 4000000ULL);
     pump_events();
   }
   sFrameOpen = 1;

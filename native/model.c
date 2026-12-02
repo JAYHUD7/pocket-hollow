@@ -51,6 +51,8 @@ int fhKrystalTexturesBegin(void);
 void fhKrystalTexturesEnd(void);
 void* fhKrystalTextureLoad(int texIdx);
 void fhKrystalApplySeqBodyShift(GameObject* obj, ObjModel* model, const f32* rootMtx);
+void fhKrystalNoteAnimRow(const ModelFileHeader* file, const u8* row, int channelCount);
+void fhKrystalPinFlapJoints(ObjModel* model);
 #define FH_KRYSTAL_MODEL_ID 1256
 #define FH_KRYSTAL_ANIM_SOURCE_ID 1
 int mergeTableFiles(void* table, int id, int idx, int count_);
@@ -224,6 +226,10 @@ void modelAnimUpdateChannels(ModelFileHeader* file, ObjAnimState* work, int chan
             (file->jointData + boneByteOff)[offsetof(ModelBone, idx) + i + 1] = mtxSlotRow[boneIdx];
             boneByteOff += sizeof(ModelBone);
             boneIdx++;
+        }
+        if (file->modelId == FH_KRYSTAL_MODEL_ID && work->frameData[i] != NULL)
+        {
+            fhKrystalNoteAnimRow(file, mtxSlotRow, ((u8*)work->frameData[i])[0]);
         }
         frameIdx = (int)work->framePhases[i];
         frameIdxF = frameIdx;
@@ -2415,6 +2421,7 @@ void ObjModel_UpdateAnimMatrices(ObjModel* model, ModelFileHeader* blend, GameOb
                                   obj->anim.activeMoveProgress, -1);
         }
     }
+    fhKrystalPinFlapJoints(model);
     fhKrystalApplySeqBodyShift(obj, model, dst);
 }
 void ObjModel_RelocateAnimData(u8* m, u8* dst);

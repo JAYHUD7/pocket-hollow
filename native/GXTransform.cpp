@@ -12,8 +12,18 @@ static inline void CacheProjectionVector(const f32* ptr, GXProjectionType type) 
 
 extern "C" {
 
+extern "C" float g_fhPersp[6] = {0, 0, 0, 0, 0, 0};
+
 void GXSetProjection(const void* mtx_, GXProjectionType type) {
   const auto& mtx = *reinterpret_cast<const aurora::Mat4x4<float>*>(mtx_);
+  if (type == GX_PERSPECTIVE) {
+    g_fhPersp[0] = mtx[0][0];
+    g_fhPersp[1] = mtx[0][2];
+    g_fhPersp[2] = mtx[1][1];
+    g_fhPersp[3] = mtx[1][2];
+    g_fhPersp[4] = mtx[2][2];
+    g_fhPersp[5] = mtx[2][3];
+  }
   const f32 projVec[] = {
       static_cast<f32>(type == GX_ORTHOGRAPHIC),
       mtx[0][0],
@@ -42,6 +52,11 @@ void GXSetProjectionv(const f32* ptr) {
   CHECK(ptr != nullptr, "null projection vector");
 
   const GXProjectionType type = ptr[0] == 0.0f ? GX_PERSPECTIVE : GX_ORTHOGRAPHIC;
+  if (type == GX_PERSPECTIVE) {
+    for (int i = 0; i < 6; ++i) {
+      g_fhPersp[i] = ptr[i + 1];
+    }
+  }
   CacheProjectionVector(ptr, type);
 
   // XF bulk write: 6 params + projection type at 0x1020-0x1026

@@ -350,7 +350,7 @@ int fhAchCounter(int counter) {
 int fhCheatsActive(void) {
   static const int ids[] = {FH_CHEAT_INF_HEALTH, FH_CHEAT_INF_MAGIC, FH_CHEAT_MAX_SCARABS, FH_CHEAT_TRICKY_FULL,
                             FH_CHEAT_SPEED, FH_CHEAT_MOON_JUMP, FH_MOD_ONE_HIT_KILL, FH_MOD_UNLOCK_ALL, FH_CHEAT_MAX_RESOURCES,
-                            FH_CHEAT_PERFECT_FEAR, FH_CHEAT_EASY_FLAME};
+                            FH_CHEAT_PERFECT_FEAR, FH_CHEAT_EASY_FLAME, FH_CHEAT_ARWING_INV, FH_CHEAT_OFP_STRAIGHT, FH_CHEAT_MAX_FUEL};
   for (unsigned i = 0; i < sizeof(ids) / sizeof(ids[0]); i++)
     if (fhConfigAmValue(ids[i]) != 0) return 1;
   return 0;

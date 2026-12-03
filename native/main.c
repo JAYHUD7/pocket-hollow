@@ -168,7 +168,7 @@ int main(int argc, char* argv[]) { setpriority(PRIO_PROCESS, 0, -19);
       .cachePath = prepare_directory(fhConfigCachePath()),
       .resourcesPath = NULL,
       .desiredBackend = fhConfigBackend(),
-        .msaa = 1,
+        .msaa = (getenv("FOXHOLLOW_REMASTER") != NULL && getenv("FOXHOLLOW_REMASTER")[0] == '1') ? 4 : 1,
       .logCallback = &log_callback,
       .vsync = fhConfigVsync() != 0,
       .startFullscreen = fhConfigFullscreen() != 0,

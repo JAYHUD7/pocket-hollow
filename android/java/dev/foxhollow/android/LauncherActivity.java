@@ -12,9 +12,9 @@ public class LauncherActivity extends Activity {
   final String[] optLabels = {"Resolution Scale", "Aspect Ratio", "V-Sync", "Anisotropic", "Graphics API", "Language", "Overlay Position", "Overlay Size", "Driver Mode", "Touch Control Scale", "Frame Rate Limit"};
   final String[][] optItems = {{"4.0x (2160p)", "3.0x (1440p)", "2.5x", "2.0x (1080p)", "1.5x", "1.0x (Native)"}, {"Widescreen (16:9)", "Ultrawide (20:9)", "Original (4:3)"}, {"Enabled", "Disabled"}, {"16x", "8x", "4x", "2x", "1x"}, {"Vulkan", "OpenGL ES"}, {"English", "Francais", "Deutsch", "Italiano", "Espanol"}, {"Top-Left", "Top-Right", "Bottom-Left", "Bottom-Right"}, {"Compact", "Medium", "Large"}, {"Auto (Recommended)", "Bundled Turnip (A6xx/A7xx)", "Bundled Turnip (A8xx)", "Bundled Qualcomm (v840)", "System Default", "Custom (.zip)"}, {"85% (Compact)", "100% (Standard)", "115% (Large)", "130% (XL)"}, {"60 FPS", "90 FPS", "120 FPS", "Uncapped"}};
   final int[] optIdx = {4, 2, 0, 2, 0, 0, 0, 1, 0, 1, 0}; final TextView[] optVal = (TextView[]) Array.newInstance(TextView.class, 11);
-  final boolean[] togState = {false, false, false, false, false, false, false, false, false, false, false, true, false, false};
-  final FrameLayout[] togTrack = (FrameLayout[]) Array.newInstance(FrameLayout.class, 14);
-  final View[] togThumb = (View[]) Array.newInstance(View.class, 14);
+  final boolean[] togState = {false, false, false, false, false, false, false, false, false, false, false, true, false, false, false};
+  final FrameLayout[] togTrack = (FrameLayout[]) Array.newInstance(FrameLayout.class, 15);
+  final View[] togThumb = (View[]) Array.newInstance(View.class, 15);
 
   int spx(float baseDp) { return Math.max(1, Math.round(baseDp * getResources().getDisplayMetrics().density * scaleH)); }
   GradientDrawable boxBg(int top, int bot, float radDp, float sw, int sc) {
@@ -80,10 +80,10 @@ public class LauncherActivity extends Activity {
   @Override protected void onCreate(Bundle b) {
     super.onCreate(b); applyEdgeToEdge20x9(); getWindow().setStatusBarColor(0x00000000); getWindow().setNavigationBarColor(0x00000000);
     if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) {
-      new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Storage Access Required")
-        .setMessage("Allow All files access for /storage/emulated/0/pocket-hollow.")
-        .setPositiveButton("Grant Access", (d, w) -> { try { startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + getPackageName()))); } catch (Throwable ignored) {} })
-        .setNegativeButton("Later", null).show();
+      new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle(LauncherStrings.tr("Storage Access Required"))
+        .setMessage(LauncherStrings.tr("Allow All files access for /storage/emulated/0/pocket-hollow."))
+        .setPositiveButton(LauncherStrings.tr("Grant Access"), (d, w) -> { try { startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + getPackageName()))); } catch (Throwable ignored) {} })
+        .setNegativeButton(LauncherStrings.tr("Later"), null).show();
     }
     baseDir = resolveStorageDir(); ensureDirs(); buildUi();
   }
@@ -217,10 +217,10 @@ public class LauncherActivity extends Activity {
     optRow(gPage, "Anisotropic", 3); optRow(gPage, "Language", 5);
 
     LinearLayout cPage = makeTabPage(pageHost, 2); LinearLayout mPage = makeTabPage(pageHost, 3);
-    iosSwitchRow(mPage, "HD Texture Pack (4x)", 0); iosSwitchRow(mPage, "Water Reflections", 1); iosSwitchRow(mPage, "Hold-A Auto-Mash", 2); iosSwitchRow(mPage, "Extra Options", 13); buildControlsTab(cPage);
+    if (getPackageName().endsWith(".remaster")) iosSwitchRow(mPage, "Remaster Textures (4K)", 14); else iosSwitchRow(mPage, "HD Texture Pack (4x)", 0); iosSwitchRow(mPage, "Water Reflections", 1); iosSwitchRow(mPage, "Hold-A Auto-Mash", 2); iosSwitchRow(mPage, "Extra Options", 13); buildControlsTab(cPage);
 
     LinearLayout sPage = makeTabPage(pageHost, 4);
-    iosSwitchRow(sPage, "FPS Counter", 3); iosSwitchRow(sPage, "Frame Time (ms)", 6); iosSwitchRow(sPage, "CPU / SoC Temp (Â°C)", 4);
+    iosSwitchRow(sPage, "FPS Counter", 3); iosSwitchRow(sPage, "Frame Time (ms)", 6); iosSwitchRow(sPage, "CPU / SoC Temp (\u00B0C)", 4);
     iosSwitchRow(sPage, "Battery % & Wattage", 7); iosSwitchRow(sPage, "RAM Memory Usage", 8); iosSwitchRow(sPage, "Peak CPU Clock (GHz)", 9);
     optRow(sPage, "Overlay Position", 6); optRow(sPage, "Overlay Size", 7);
 
@@ -259,10 +259,10 @@ public class LauncherActivity extends Activity {
       boolean sel = (idx == Array.getInt(optIdx, k)); item.setTextColor(sel ? 0xFFFACC15 : 0xFFF1F5F9); item.setTypeface(sel ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
       item.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(12)); item.setPadding(spx(14), spx(8), spx(18), spx(8)); prep(item);
       item.setBackground(focusBg(sel ? 0xFF1E293B : 0xFF141C2B, 0xFF182236, 8, 0, 0xFFF59E0B));
-      item.setOnClickListener(v -> { Array.setInt(optIdx, k, idx); anchor.setText(lbl + " \u25BE"); savePrefs(); pop.dismiss(); if (k == 1) { buildUi(); return; } refresh(); });
+      item.setOnClickListener(v -> { Array.setInt(optIdx, k, idx); anchor.setText(lbl + " \u25BE"); savePrefs(); pop.dismiss(); if (k == 1 || k == 5) { buildUi(); return; } refresh(); });
       menu.addView(item); if (sel) item.post(item::requestFocus);
     }
-    menu.measure(View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+    applyLang(menu); menu.measure(View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
     int mh = menu.getMeasuredHeight();
     int[] loc = (int[]) Array.newInstance(int.class, 2); anchor.getLocationOnScreen(loc);
     int sh = getResources().getDisplayMetrics().heightPixels;
@@ -334,19 +334,29 @@ public class LauncherActivity extends Activity {
     }
     return null;
   }
+  void bootGuardNotice(String msg) { runOnUiThread(() -> { try { Toast.makeText(this, msg, Toast.LENGTH_LONG).show(); } catch (Throwable ignored) {} }); }
   File prepareActiveDriver() throws Exception {
     int dMode = Array.getInt(optIdx, 8); if (dMode == 4) return null;
     SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
-    File cacheDir = new File(baseDir, "cache");
+    // Boot guards live in this app's private cache: the shared /sdcard cache is also used by the
+    // Remaster/120 builds, whose leftovers used to flip this app to OpenGL ES.
+    File sharedCache = new File(baseDir, "cache"); new File(sharedCache, "boot_guard.flag").delete(); new File(sharedCache, "boot_guard_vk.flag").delete();
+    File cacheDir = getCacheDir();
     File bg = new File(cacheDir, "boot_guard.flag");
     File bgVk = new File(cacheDir, "boot_guard_vk.flag");
+    // Only act after two unfinished boots in a row, so closing the game early is not taken as a crash.
+    int fails = (bg.exists() || bgVk.exists()) ? sp.getInt("boot_fail_streak", 0) + 1 : 0;
+    sp.edit().putInt("boot_fail_streak", fails >= 2 ? 0 : fails).apply();
+    if (fails < 2) { bg.delete(); bgVk.delete(); }
     if (bg.exists()) {
       bg.delete();
       if (dMode == 0 && !sp.getBoolean("auto_force_sys", false) && resolveAutoDriverAsset() != null) {
         sp.edit().putBoolean("auto_force_sys", true).apply();
+        bootGuardNotice("Graphics driver failed to start twice: switched to the system driver.");
       } else if (Array.getInt(optIdx, 4) == 0) {
         sp.edit().putBoolean("auto_force_gles", true).putInt("o4", 1).apply();
         Array.setInt(optIdx, 4, 1);
+        bootGuardNotice("Vulkan failed to start twice: switched to OpenGL ES. You can change it back in Graphics.");
       }
     }
     if (bgVk.exists()) {
@@ -354,6 +364,7 @@ public class LauncherActivity extends Activity {
       if (Array.getInt(optIdx, 4) == 0) {
         sp.edit().putBoolean("auto_force_gles", true).putInt("o4", 1).apply();
         Array.setInt(optIdx, 4, 1);
+        bootGuardNotice("Vulkan failed to start twice: switched to OpenGL ES. You can change it back in Graphics.");
       }
     }
     if (dMode == 0 && sp.getBoolean("auto_force_sys", false)) return null;
@@ -431,8 +442,10 @@ public class LauncherActivity extends Activity {
       }).start();
     }
   }
+  // Marker carries the asset size, so a new bundled pack is re-extracted after an app update.
+  File okMarker(File dir, String asset) { long n = -1; try (android.content.res.AssetFileDescriptor a = getAssets().openFd(asset)) { n = a.getLength(); } catch (Throwable ignored) {} return new File(dir, n > 0 ? ".extracted_ok_" + n : ".extracted_ok"); }
   void extractAssetZip(String assetName, File destDir, String label, int p0, int p1) throws Exception {
-    File marker = new File(destDir, ".extracted_ok"); if (marker.exists()) { setProgPermille(p1); return; }
+    File marker = okMarker(destDir, assetName); if (marker.exists()) { setProgPermille(p1); return; }
     del(destDir); destDir.mkdirs();
     long estTot = 320000000L;
     try (android.content.res.AssetFileDescriptor afd = getAssets().openFd(assetName)) { if (afd.getLength() > 0) estTot = (long)(afd.getLength() * 1.15); } catch (Throwable ignored) {}
@@ -458,10 +471,10 @@ public class LauncherActivity extends Activity {
     try (FileWriter fw = new FileWriter(marker)) { fw.write("1"); }
   }
   void ensureHdTexturesReady() {
-    if (hdDownloading || !Array.getBoolean(togState, 0)) return;
+    if (hdDownloading || getPackageName().endsWith(".remaster") || !Array.getBoolean(togState, 0)) return;
     File md = new File(baseDir, "mods"); md.mkdirs();
     File hd = new File(md, "com.marcelus.hd-textures");
-    if (new File(hd, ".extracted_ok").exists()) return;
+    if (okMarker(hd, "bundled_hd_textures.zip").exists()) return;
     hdDownloading = true;
     if (playBtn != null) { playBtn.setEnabled(false); playBtn.setText("DOWNLOADING..."); }
     busy(true, "Preparing HD Textures..."); setProgPermille(20);
@@ -479,11 +492,11 @@ public class LauncherActivity extends Activity {
         runOnUiThread(() -> {
           busy(false, "HD Textures Download Needed"); setProgPermille(0);
           new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("HD Textures Download Failed")
-            .setMessage(em + "\n\nMake sure you are online or disable HD Textures to launch without them.")
+            .setTitle(LauncherStrings.tr("HD Textures Download Failed"))
+            .setMessage(LauncherStrings.tr(em + "\n\nMake sure you are online or disable HD Textures to launch without them."))
             .setCancelable(false)
-            .setPositiveButton("Retry", (dd, w) -> ensureHdTexturesReady())
-            .setNegativeButton("Disable HD Textures", (dd, w) -> {
+            .setPositiveButton(LauncherStrings.tr("Retry"), (dd, w) -> ensureHdTexturesReady())
+            .setNegativeButton(LauncherStrings.tr("Disable HD Textures"), (dd, w) -> {
               Array.setBoolean(togState, 0, false);
               savePrefs();
               if (playBtn != null) { playBtn.setEnabled(true); playBtn.setText("LAUNCH GAME"); }
@@ -495,7 +508,7 @@ public class LauncherActivity extends Activity {
   }
 
   void extractHdTextures(File destDir, int p0, int p1) throws Exception {
-    File marker = new File(destDir, ".extracted_ok"); if (marker.exists()) { setProgPermille(p1); return; }
+    File marker = okMarker(destDir, "bundled_hd_textures.zip"); if (marker.exists()) { setProgPermille(p1); return; }
     try (android.content.res.AssetFileDescriptor afd = getAssets().openFd("bundled_hd_textures.zip")) {
       extractAssetZip("bundled_hd_textures.zip", destDir, "HD Textures", p0, p1);
       return;
@@ -578,16 +591,18 @@ public class LauncherActivity extends Activity {
     int dMode = Array.getInt(optIdx, 8); String gpu = detectGpuRenderer(); String autoAsset = resolveAutoDriverAsset();
     String bdg = dMode == 0 ? "AUTO" : (dMode == 4 ? "SYSTEM" : (dMode == 5 ? "CUSTOM" : "BUNDLED"));
     String desc = dMode == 0 ? (autoAsset != null ? "Auto: Turnip (" + gpu + ")" : "Auto: System (" + gpu + ")") : (dMode == 4 ? "System Vulkan (" + gpu + ")" : getSharedPreferences(PREFS, MODE_PRIVATE).getString("driver_name", "Custom (.zip)"));
-    int mCnt = (Array.getBoolean(togState, 0) ? 1 : 0) + (Array.getBoolean(togState, 1) ? 1 : 0) + (Array.getBoolean(togState, 2) ? 1 : 0);
+    int mCnt = (Array.getBoolean(togState, 0) ? 1 : 0) + (Array.getBoolean(togState, 1) ? 1 : 0) + (Array.getBoolean(togState, 2) ? 1 : 0) + (Array.getBoolean(togState, 14) ? 1 : 0);
     if (drvBadge != null) drvBadge.setText(bdg);
     if (topDrvPill != null) topDrvPill.setText("DRIVER: " + bdg);
     if (drvTxt != null) drvTxt.setText(desc + "  -  " + mCnt + " Mods");
+    LauncherStrings.lang = Array.getInt(optIdx, 5); applyLang(getWindow().getDecorView());
   }
+  void applyLang(View v) { if (v instanceof TextView) { TextView t = (TextView) v; CharSequence c = t.getText(); if (c != null && c.length() > 0) { String o = c.toString(); String n = LauncherStrings.tr(o); if (!n.equals(o)) t.setText(n); } } if (v instanceof android.view.ViewGroup) { android.view.ViewGroup g = (android.view.ViewGroup) v; for (int i = 0; i < g.getChildCount(); i++) applyLang(g.getChildAt(i)); } }
   void openBugReport() {
     try {
       startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/JAYHUD7/pocket-hollow")));
     } catch (Throwable t) {
-      Toast.makeText(this, "https://github.com/JAYHUD7/pocket-hollow", Toast.LENGTH_LONG).show();
+      Toast.makeText(this, LauncherStrings.tr("https://github.com/JAYHUD7/pocket-hollow"), Toast.LENGTH_LONG).show();
     }
   }
   void openDonate() {
@@ -600,7 +615,7 @@ public class LauncherActivity extends Activity {
       try {
         startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)));
       } catch (Throwable t) {
-        Toast.makeText(this, "Cash App: \u0024SavageJay0797", Toast.LENGTH_LONG).show();
+        Toast.makeText(this, LauncherStrings.tr("Cash App: \u0024SavageJay0797"), Toast.LENGTH_LONG).show();
       }
     }
   }
@@ -611,8 +626,9 @@ public class LauncherActivity extends Activity {
     new Thread(() -> {
       try {
         File md = new File(baseDir, "mods"); md.mkdirs();
-        File hd = new File(md, "com.marcelus.hd-textures"); if (Array.getBoolean(togState, 0)) extractAssetZip("bundled_hd_textures.zip", hd, "HD Textures", 50, 820); else if (hd.exists()) del(hd);
+        boolean fhRm = getPackageName().endsWith(".remaster"); File hd = new File(md, "com.marcelus.hd-textures"); if (fhRm) { } else if (Array.getBoolean(togState, 0)) extractAssetZip("bundled_hd_textures.zip", hd, "HD Textures", 50, 820); else if (hd.exists()) del(hd);
         File rf = new File(md, "dev.foxhollow.reflections"); if (Array.getBoolean(togState, 1)) extractAssetZip("bundled_reflections.zip", rf, "Reflections", 820, 980); else if (rf.exists()) del(rf);
+        File rm = new File(md, "zz.remaster-ai"); File rmj = new File(rm, "mod.json"); if (fhRm && rmj.exists()) { byte[] jb = new byte[(int) rmj.length()]; try (java.io.FileInputStream fi = new java.io.FileInputStream(rmj)) { int o = 0; while (o < jb.length) { int r = fi.read(jb, o, jb.length - o); if (r < 0) break; o += r; } } String js = new String(jb, "UTF-8"); String nj = js.replaceAll("\"enabled\"\\s*:\\s*(true|false)","\"enabled\": " + (Array.getBoolean(togState, 14) ? "true" : "false")); if (!nj.equals(js)) { try (java.io.FileOutputStream fo = new java.io.FileOutputStream(rmj)) { fo.write(nj.getBytes("UTF-8")); } } }
       } catch (Exception ex) { final String em = String.valueOf(ex.getMessage()); runOnUiThread(() -> { if (playBtn != null) playBtn.setEnabled(true); busy(false, "Ready for Launch"); err("Mod Unpack Failed", em); }); return; }
       runOnUiThread(() -> {
         if (playBtn != null) playBtn.setEnabled(true); setProgPermille(1000); busy(false, "Ready for Launch");
@@ -621,7 +637,7 @@ public class LauncherActivity extends Activity {
         i.putExtra("FOXHOLLOW_USER_DIR", baseDir.getAbsolutePath()); i.putExtra("FOXHOLLOW_DISC", new File(baseDir, "game.iso").getAbsolutePath());
         i.putExtra("FOXHOLLOW_MEMORY_CARD", new File(baseDir, "MemoryCardA.USA.raw").getAbsolutePath()); i.putExtra("FOXHOLLOW_AUTOSAVE", new File(baseDir, "autosave.bin").getAbsolutePath());
         i.putExtra("FOXHOLLOW_CACHE_DIR", new File(baseDir, "cache").getAbsolutePath());
-        i.putExtra("FOXHOLLOW_HD_TEXTURES", Array.getBoolean(togState, 0) ? "1" : "0"); i.putExtra("FOXHOLLOW_REFLECTIONS", Array.getBoolean(togState, 1) ? "1" : "0");
+        i.putExtra("FOXHOLLOW_HD_TEXTURES", (!getPackageName().endsWith(".remaster") && Array.getBoolean(togState, 0)) ? "1" : "0"); i.putExtra("FOXHOLLOW_REFLECTIONS", Array.getBoolean(togState, 1) ? "1" : "0");
         i.putExtra("FOXHOLLOW_HOLD_A", Array.getBoolean(togState, 2) ? "1" : "0"); i.putExtra("FOXHOLLOW_AMETHYST_MOD", Array.getBoolean(togState, 13) ? "1" : "0"); i.putExtra("FOXHOLLOW_TOUCH_CONTROLS", Array.getBoolean(togState, 10) ? "1" : "0"); i.putExtra("FOXHOLLOW_TOUCH_HYBRID", Array.getBoolean(togState, 12) ? "1" : "0");  i.putExtra("FOXHOLLOW_TOUCH_HAPTICS", Array.getBoolean(togState, 11) ? "1" : "0"); String[] tsc = {"0.85", "1.0", "1.15", "1.30"}; i.putExtra("FOXHOLLOW_TOUCH_SCALE", (String) Array.get(tsc, Array.getInt(optIdx, 9))); i.putExtra("FOXHOLLOW_SHOW_FPS", Array.getBoolean(togState, 3) ? "1" : "0"); i.putExtra("FOXHOLLOW_SHOW_TEMP", Array.getBoolean(togState, 4) ? "1" : "0");
         i.putExtra("FOXHOLLOW_SHOW_FRAMETIME", Array.getBoolean(togState, 6) ? "1" : "0"); i.putExtra("FOXHOLLOW_SHOW_BATTERY", Array.getBoolean(togState, 7) ? "1" : "0");
         i.putExtra("FOXHOLLOW_SHOW_RAM", Array.getBoolean(togState, 8) ? "1" : "0"); i.putExtra("FOXHOLLOW_SHOW_CPU_FREQ", Array.getBoolean(togState, 9) ? "1" : "0");
@@ -633,7 +649,7 @@ public class LauncherActivity extends Activity {
         File icd = null; try { icd = prepareActiveDriver(); } catch (Throwable ignored) {}
         if (icd != null && icd.exists()) { i.putExtra("CUSTOM_VK_ICD", icd.getAbsolutePath()); i.putExtra("CUSTOM_VK_DIR", icd.getParentFile().getAbsolutePath()); }
         try {
-          File cDir = new File(baseDir, "cache"); cDir.mkdirs();
+          File cDir = getCacheDir(); cDir.mkdirs();
           String guardName = (Array.getInt(optIdx, 4) == 0) ? "boot_guard_vk.flag" : "boot_guard.flag";
           try (FileWriter fw = new FileWriter(new File(cDir, guardName))) { fw.write("1"); }
         } catch (Throwable ignored) {}
@@ -642,10 +658,10 @@ public class LauncherActivity extends Activity {
       });
     }).start();
   }
-  void savePrefs() { SharedPreferences.Editor e = getSharedPreferences(PREFS, MODE_PRIVATE).edit(); for (int k = 0; k < 11; k++) e.putInt("o" + k, Array.getInt(optIdx, k)); for (int t = 0; t < 14; t++) e.putBoolean("t" + t, Array.getBoolean(togState, t)); e.apply(); }
-  void loadPrefs() { SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE); int tier = detectGpuTier(); String gLow = detectGpuRenderer().toLowerCase(); boolean isA8xx = gLow.contains("adreno") && (gLow.contains("830") || gLow.contains("840") || gLow.contains(" 8")); int defApi = (isA8xx || p.getBoolean("auto_force_gles", false)) ? 1 : 0; int[] def = {tier == 2 ? 3 : (tier == 1 ? 4 : 5), 1, 0, tier == 2 ? 1 : (tier == 1 ? 2 : 3), defApi, 0, 0, 1, 0, 1, 0}; for (int k = 0; k < 11; k++) { int v = p.getInt("o" + k, Array.getInt(def, k)); String[] row = (String[]) Array.get(optItems, k); if (v < 0 || v >= Array.getLength(row)) v = Array.getInt(def, k); Array.setInt(optIdx, k, v); TextView tv = (TextView) Array.get(optVal, k); if (tv != null) tv.setText((String) Array.get(row, v) + " \u25BE"); } boolean[] tdef = {false, false, false, false, false, false, false, false, false, false, false, true, false, false}; for (int t = 0; t < 14; t++) setIosSwitchVisual(t, p.getBoolean("t" + t, Array.getBoolean(tdef, t)), false); }
+  void savePrefs() { SharedPreferences.Editor e = getSharedPreferences(PREFS, MODE_PRIVATE).edit(); for (int k = 0; k < 11; k++) e.putInt("o" + k, Array.getInt(optIdx, k)); for (int t = 0; t < 15; t++) e.putBoolean("t" + t, Array.getBoolean(togState, t)); e.apply(); }
+  void loadPrefs() { SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE); int tier = detectGpuTier(); String gLow = detectGpuRenderer().toLowerCase(); boolean isA8xx = gLow.contains("adreno") && (gLow.contains("830") || gLow.contains("840") || gLow.contains(" 8")); int defApi = (isA8xx || p.getBoolean("auto_force_gles", false)) ? 1 : 0; int[] def = {tier == 2 ? 3 : (tier == 1 ? 4 : 5), 1, 0, tier == 2 ? 1 : (tier == 1 ? 2 : 3), defApi, 0, 0, 1, 0, 1, 0}; for (int k = 0; k < 11; k++) { int v = p.getInt("o" + k, Array.getInt(def, k)); String[] row = (String[]) Array.get(optItems, k); if (v < 0 || v >= Array.getLength(row)) v = Array.getInt(def, k); Array.setInt(optIdx, k, v); TextView tv = (TextView) Array.get(optVal, k); if (tv != null) tv.setText((String) Array.get(row, v) + " \u25BE"); } boolean[] tdef = {false, false, false, false, false, false, false, false, false, false, false, true, false, false, false}; for (int t = 0; t < 15; t++) setIosSwitchVisual(t, p.getBoolean("t" + t, Array.getBoolean(tdef, t)), false); }
   void busy(boolean b, String m) { if (progTxt != null) progTxt.setText(m); }
-  void err(String t, String m) { new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle(t).setMessage(m).setPositiveButton("OK", null).show(); }
+  void err(String t, String m) { new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle(LauncherStrings.tr(t)).setMessage(LauncherStrings.tr(m)).setPositiveButton(LauncherStrings.tr("OK"), null).show(); }
   void del(File f) { if (f.isDirectory()) { File[] c = f.listFiles(); if (c != null) for (File x : c) del(x); } f.delete(); }
 
     void openTouchLayoutEditor() {
@@ -676,13 +692,13 @@ public class LauncherActivity extends Activity {
       @Override public void onStartTrackingTouch(SeekBar b) {} @Override public void onStopTrackingTouch(SeekBar b) {}
     });
     TextView rs = new TextView(this); rs.setText("RESET"); rs.setTextColor(0xFFF87171); rs.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f); rs.setTypeface(Typeface.DEFAULT_BOLD); rs.setPadding(Math.round(10f*d), Math.round(4f*d), Math.round(8f*d), Math.round(4f*d));
-    rs.setOnClickListener(v -> { tv.resetLayoutToDefault(); tv.onSel.run(); Toast.makeText(this, "Reset to default", Toast.LENGTH_SHORT).show(); });
+    rs.setOnClickListener(v -> { tv.resetLayoutToDefault(); tv.onSel.run(); Toast.makeText(this, LauncherStrings.tr("Reset to default"), Toast.LENGTH_SHORT).show(); });
     TextView sv = new TextView(this); sv.setText("SAVE"); sv.setTextColor(0xFF34D399); sv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f); sv.setTypeface(Typeface.DEFAULT_BOLD); sv.setPadding(Math.round(8f*d), Math.round(4f*d), Math.round(4f*d), Math.round(4f*d));
-    sv.setOnClickListener(v -> { tv.saveLayout(); Toast.makeText(this, "Custom layout saved", Toast.LENGTH_SHORT).show(); dlg.dismiss(); });
+    sv.setOnClickListener(v -> { tv.saveLayout(); Toast.makeText(this, LauncherStrings.tr("Custom layout saved"), Toast.LENGTH_SHORT).show(); dlg.dismiss(); });
     r2.addView(opLbl); r2.addView(opBar, new LinearLayout.LayoutParams(Math.round(115f*d), -2)); r2.addView(rs); r2.addView(sv);
     panel.addView(r1); panel.addView(r2);
     FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL); lp.topMargin = Math.round(8f*d);
-    root.addView(panel, lp); dlg.setContentView(root); dlg.show();
+    root.addView(panel, lp); applyLang(root); dlg.setContentView(root); dlg.show();
   }
   final String[] gcLbl = {"A", "B", "X", "Y", "L", "R", "Z", "Start", "Up", "Down", "Left", "Right"};
   final int[] defXbox = {96, 97, 99, 100, 102, 103, 105, 108, 19, 20, 21, 22};
@@ -697,6 +713,6 @@ public class LauncherActivity extends Activity {
   void secHdr(LinearLayout p, String t, boolean g) { TextView h = new TextView(this); h.setText(t); h.setTextColor(0xFF94A3B8); h.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(9.5f)); h.setTypeface(Typeface.DEFAULT_BOLD); h.setLetterSpacing(0.08f); LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.setMargins(spx(4), g ? spx(8) : spx(2), 0, spx(5)); p.addView(h, lp); }
   void actionRow(LinearLayout p, String l, String tag, int col, Runnable fn) { LinearLayout r = new LinearLayout(this); r.setOrientation(LinearLayout.HORIZONTAL); r.setGravity(Gravity.CENTER_VERTICAL); prep(r); r.setBackground(focusBg(0xFF121826, 0xFF0E131F, 10, 0xFF1F2A40, 0xFFF59E0B)); r.setPadding(spx(12), spx(7), spx(12), spx(7)); LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.setMargins(0, 0, 0, spx(5)); TextView tk = new TextView(this); tk.setText(l); tk.setTextColor(0xFFF1F5F9); tk.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(11.5f)); tk.setTypeface(Typeface.DEFAULT_BOLD); tk.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f)); TextView tv = new TextView(this); tv.setText(tag); tv.setTextColor(col); tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(11.5f)); tv.setTypeface(Typeface.DEFAULT_BOLD); r.setOnClickListener(w -> fn.run()); r.addView(tk); r.addView(tv); p.addView(r, lp); }
   void bindRow(LinearLayout p, final int slot, final SharedPreferences sp) { int[] defs = activeDefaults(sp); int pt = activePadType(sp); int kc = sp.getInt("kc_" + slot, Array.getInt(defs, slot)); LinearLayout r = new LinearLayout(this); r.setOrientation(LinearLayout.HORIZONTAL); r.setGravity(Gravity.CENTER_VERTICAL); prep(r); r.setBackground(focusBg(0xFF121826, 0xFF0E131F, 10, 0xFF1F2A40, 0xFFF59E0B)); r.setPadding(spx(12), spx(7), spx(12), spx(7)); LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.setMargins(0, 0, 0, spx(5)); TextView tk = new TextView(this); tk.setText((String) Array.get(gcLbl, slot)); tk.setTextColor(0xFFF1F5F9); tk.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(11.5f)); tk.setTypeface(Typeface.DEFAULT_BOLD); tk.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f)); TextView tv = new TextView(this); tv.setText(kcName(kc, pt)); tv.setTextColor(0xFFFACC15); tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(11.5f)); tv.setTypeface(Typeface.DEFAULT_BOLD); Array.set(bindTxt, slot, tv); r.setOnClickListener(w -> promptBind(slot, sp)); r.addView(tk); r.addView(tv); p.addView(r, lp); }
-  void promptBind(int slot, SharedPreferences sp) { int pt = activePadType(sp); Dialog d = new Dialog(this) { void bc(int kc) { sp.edit().putInt("kc_" + slot, kc).putBoolean("kc_custom", true).apply(); TextView tv = (TextView) Array.get(bindTxt, slot); if (tv != null) tv.setText(kcName(kc, pt)); dismiss(); } @Override public boolean dispatchKeyEvent(KeyEvent e) { if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) bc(e.getKeyCode()); return true; } @Override public boolean dispatchGenericMotionEvent(MotionEvent e) { float l2 = Math.max(e.getAxisValue(MotionEvent.AXIS_LTRIGGER), e.getAxisValue(MotionEvent.AXIS_BRAKE)), r2 = Math.max(e.getAxisValue(MotionEvent.AXIS_RTRIGGER), e.getAxisValue(MotionEvent.AXIS_GAS)); if (l2 > 0.55f) { bc(-102); return true; } if (r2 > 0.55f) { bc(-103); return true; } return super.dispatchGenericMotionEvent(e); } }; d.requestWindowFeature(Window.FEATURE_NO_TITLE); d.setCancelable(false); LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(spx(22), spx(18), spx(22), spx(14)); box.setBackground(boxBg(0xFF121826, 0xFF0E131F, 12, 1.5f, 0xFFF59E0B)); TextView t1 = new TextView(this); t1.setText((String) Array.get(gcLbl, slot)); t1.setTextColor(0xFFFACC15); t1.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(15)); t1.setTypeface(Typeface.DEFAULT_BOLD); box.addView(t1); TextView t2 = new TextView(this); t2.setText("Waiting for input..."); t2.setTextColor(0xFFE2E8F0); t2.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(12)); t2.setPadding(0, spx(8), 0, spx(16)); box.addView(t2); LinearLayout row = new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(Gravity.END); TextView clr = new TextView(this); clr.setText("CLEAR"); clr.setTextColor(0xFFF87171); clr.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(11)); clr.setTypeface(Typeface.DEFAULT_BOLD); clr.setPadding(spx(12), spx(6), spx(12), spx(6)); clr.setFocusable(false); clr.setOnClickListener(v -> { sp.edit().putInt("kc_" + slot, -1).putBoolean("kc_custom", true).apply(); TextView tv = (TextView) Array.get(bindTxt, slot); if (tv != null) tv.setText("Unbound"); d.dismiss(); }); TextView cnl = new TextView(this); cnl.setText("CANCEL"); cnl.setTextColor(0xFF94A3B8); cnl.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(11)); cnl.setTypeface(Typeface.DEFAULT_BOLD); cnl.setPadding(spx(12), spx(6), spx(4), spx(6)); cnl.setFocusable(false); cnl.setOnClickListener(v -> d.dismiss()); row.addView(clr); row.addView(cnl); box.addView(row, new LinearLayout.LayoutParams(-1, -2)); d.setContentView(box); d.show(); }
-  void buildControlsTab(LinearLayout p) { SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE); if (!sp.getBoolean("kc_custom", false) && activePadType(sp) == 3) applyProfileDefaults(sp); secHdr(p, "ON-SCREEN TOUCH", false); iosSwitchRow(p, "On-Screen Touch Controls", 10); iosSwitchRow(p, "Touch Haptic Vibration", 11); iosSwitchRow(p, "Keep Touch With Controller (Accessibility)", 12); actionRow(p, "Set Custom Touch Layout & Size", "Edit \u203A", 0xFF34D399, () -> openTouchLayoutEditor()); actionRow(p, "Reset Touch Layout & Sizes", "Reset \u203A", 0xFF94A3B8, () -> { getSharedPreferences("fh_touch_cfg", MODE_PRIVATE).edit().clear().apply(); Toast.makeText(this, "Touch layout & sizes reset", Toast.LENGTH_SHORT).show(); }); secHdr(p, "CONTROLLER PROFILE", true); LinearLayout pr = new LinearLayout(this); pr.setOrientation(LinearLayout.HORIZONTAL); pr.setGravity(Gravity.CENTER_VERTICAL); prep(pr); pr.setBackground(focusBg(0xFF121826, 0xFF0E131F, 10, 0xFF1F2A40, 0xFFF59E0B)); pr.setPadding(spx(12), spx(7), spx(12), spx(7)); LinearLayout.LayoutParams lpPr = new LinearLayout.LayoutParams(-1, -2); lpPr.setMargins(0, 0, 0, spx(5)); TextView pk = new TextView(this); pk.setText("Controller Button Layout"); pk.setTextColor(0xFFF1F5F9); pk.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(11.5f)); pk.setTypeface(Typeface.DEFAULT_BOLD); pk.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f)); TextView pv = new TextView(this); pv.setText(profLabel(sp) + " \u25BE"); pv.setTextColor(0xFF38BDF8); pv.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(11.5f)); pv.setTypeface(Typeface.DEFAULT_BOLD); pr.setOnClickListener(w -> { sp.edit().putInt("pad_prof", (sp.getInt("pad_prof", 0) + 1) % 4).apply(); pv.setText(profLabel(sp) + " \u25BE"); applyProfileDefaults(sp); }); pr.addView(pk); pr.addView(pv); p.addView(pr, lpPr); secHdr(p, "BUTTONS", true); for (int idx : new int[]{0, 1, 2, 3, 6, 7}) bindRow(p, idx, sp); secHdr(p, "TRIGGERS", true); for (int idx : new int[]{4, 5}) bindRow(p, idx, sp); secHdr(p, "D-PAD", true); for (int idx : new int[]{8, 9, 10, 11}) bindRow(p, idx, sp); secHdr(p, "DEFAULTS", true); actionRow(p, "Reset Controller Mapping", "Default \u203A", 0xFFF87171, () -> { applyProfileDefaults(sp); Toast.makeText(this, "Reset to " + profLabel(sp), Toast.LENGTH_SHORT).show(); }); }
+  void promptBind(int slot, SharedPreferences sp) { int pt = activePadType(sp); Dialog d = new Dialog(this) { void bc(int kc) { sp.edit().putInt("kc_" + slot, kc).putBoolean("kc_custom", true).apply(); TextView tv = (TextView) Array.get(bindTxt, slot); if (tv != null) tv.setText(kcName(kc, pt)); dismiss(); } @Override public boolean dispatchKeyEvent(KeyEvent e) { if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) bc(e.getKeyCode()); return true; } @Override public boolean dispatchGenericMotionEvent(MotionEvent e) { float l2 = Math.max(e.getAxisValue(MotionEvent.AXIS_LTRIGGER), e.getAxisValue(MotionEvent.AXIS_BRAKE)), r2 = Math.max(e.getAxisValue(MotionEvent.AXIS_RTRIGGER), e.getAxisValue(MotionEvent.AXIS_GAS)); if (l2 > 0.55f) { bc(-102); return true; } if (r2 > 0.55f) { bc(-103); return true; } return super.dispatchGenericMotionEvent(e); } }; d.requestWindowFeature(Window.FEATURE_NO_TITLE); d.setCancelable(false); LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(spx(22), spx(18), spx(22), spx(14)); box.setBackground(boxBg(0xFF121826, 0xFF0E131F, 12, 1.5f, 0xFFF59E0B)); TextView t1 = new TextView(this); t1.setText((String) Array.get(gcLbl, slot)); t1.setTextColor(0xFFFACC15); t1.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(15)); t1.setTypeface(Typeface.DEFAULT_BOLD); box.addView(t1); TextView t2 = new TextView(this); t2.setText("Waiting for input..."); t2.setTextColor(0xFFE2E8F0); t2.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(12)); t2.setPadding(0, spx(8), 0, spx(16)); box.addView(t2); LinearLayout row = new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(Gravity.END); TextView clr = new TextView(this); clr.setText("CLEAR"); clr.setTextColor(0xFFF87171); clr.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(11)); clr.setTypeface(Typeface.DEFAULT_BOLD); clr.setPadding(spx(12), spx(6), spx(12), spx(6)); clr.setFocusable(false); clr.setOnClickListener(v -> { sp.edit().putInt("kc_" + slot, -1).putBoolean("kc_custom", true).apply(); TextView tv = (TextView) Array.get(bindTxt, slot); if (tv != null) tv.setText("Unbound"); d.dismiss(); }); TextView cnl = new TextView(this); cnl.setText("CANCEL"); cnl.setTextColor(0xFF94A3B8); cnl.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(11)); cnl.setTypeface(Typeface.DEFAULT_BOLD); cnl.setPadding(spx(12), spx(6), spx(4), spx(6)); cnl.setFocusable(false); cnl.setOnClickListener(v -> d.dismiss()); row.addView(clr); row.addView(cnl); box.addView(row, new LinearLayout.LayoutParams(-1, -2)); applyLang(box); d.setContentView(box); d.show(); }
+  void buildControlsTab(LinearLayout p) { SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE); if (!sp.getBoolean("kc_custom", false) && activePadType(sp) == 3) applyProfileDefaults(sp); secHdr(p, "ON-SCREEN TOUCH", false); iosSwitchRow(p, "On-Screen Touch Controls", 10); iosSwitchRow(p, "Touch Haptic Vibration", 11); iosSwitchRow(p, "Keep Touch With Controller (Accessibility)", 12); actionRow(p, "Set Custom Touch Layout & Size", "Edit \u203A", 0xFF34D399, () -> openTouchLayoutEditor()); actionRow(p, "Reset Touch Layout & Sizes", "Reset \u203A", 0xFF94A3B8, () -> { getSharedPreferences("fh_touch_cfg", MODE_PRIVATE).edit().clear().apply(); Toast.makeText(this, LauncherStrings.tr("Touch layout & sizes reset"), Toast.LENGTH_SHORT).show(); }); secHdr(p, "CONTROLLER PROFILE", true); LinearLayout pr = new LinearLayout(this); pr.setOrientation(LinearLayout.HORIZONTAL); pr.setGravity(Gravity.CENTER_VERTICAL); prep(pr); pr.setBackground(focusBg(0xFF121826, 0xFF0E131F, 10, 0xFF1F2A40, 0xFFF59E0B)); pr.setPadding(spx(12), spx(7), spx(12), spx(7)); LinearLayout.LayoutParams lpPr = new LinearLayout.LayoutParams(-1, -2); lpPr.setMargins(0, 0, 0, spx(5)); TextView pk = new TextView(this); pk.setText("Controller Button Layout"); pk.setTextColor(0xFFF1F5F9); pk.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(11.5f)); pk.setTypeface(Typeface.DEFAULT_BOLD); pk.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f)); TextView pv = new TextView(this); pv.setText(profLabel(sp) + " \u25BE"); pv.setTextColor(0xFF38BDF8); pv.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(11.5f)); pv.setTypeface(Typeface.DEFAULT_BOLD); pr.setOnClickListener(w -> { sp.edit().putInt("pad_prof", (sp.getInt("pad_prof", 0) + 1) % 4).apply(); pv.setText(profLabel(sp) + " \u25BE"); applyProfileDefaults(sp); }); pr.addView(pk); pr.addView(pv); p.addView(pr, lpPr); secHdr(p, "BUTTONS", true); for (int idx : new int[]{0, 1, 2, 3, 6, 7}) bindRow(p, idx, sp); secHdr(p, "TRIGGERS", true); for (int idx : new int[]{4, 5}) bindRow(p, idx, sp); secHdr(p, "D-PAD", true); for (int idx : new int[]{8, 9, 10, 11}) bindRow(p, idx, sp); secHdr(p, "DEFAULTS", true); actionRow(p, "Reset Controller Mapping", "Default \u203A", 0xFFF87171, () -> { applyProfileDefaults(sp); Toast.makeText(this, LauncherStrings.tr("Reset to " + profLabel(sp)), Toast.LENGTH_SHORT).show(); }); }
 }

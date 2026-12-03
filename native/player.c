@@ -201,6 +201,8 @@ void playerStagedSyncHitPosition(GameObject* obj);
 int playerState35(GameObject* obj, PlayerState* state);
 int playerState34(GameObject* obj, PlayerState* state);
 int playerStateStaffLiftRock(GameObject* obj, PlayerState* state, f32 fv);
+extern u32 fhHoldAMashPulse(void);
+extern int fhHoldAMashHeld(void);
 void playerStagedResetAnimStateAndSyncPosition(GameObject* obj);
 int playerStateStaffBoost(GameObject* obj, PlayerState* state, f32 fv);
 int playerState31(GameObject* obj, PlayerState* p2);
@@ -3450,14 +3452,24 @@ int playerStateStaffLiftRock(GameObject* obj, PlayerState* state, f32 fv) {
             }
         }
         if (state->baddie.moveDone != 0) {
-            ObjAnim_SetCurrentMove(obj, 0xb1, 0.0f, 0);
-            state->baddie.moveSpeed = 0.01f;
+            if (fhHoldAMashHeld()) {
+                /* Hold-A Auto-Mash: staff is wedged and A is still held, so start lifting at once. */
+                staffactivated_setLiftHeight(gPlayerInteractTarget, 0);
+                buttonDisable(0, PAD_BUTTON_A);
+                gPlayerLiftRockPullAccum = 10.0f;
+                ObjAnim_SetCurrentMove(obj, 0xac, 0.0f, 0);
+                state->baddie.moveSpeed = 0.0f;
+            } else {
+                ObjAnim_SetCurrentMove(obj, 0xb1, 0.0f, 0);
+                state->baddie.moveSpeed = 0.01f;
+            }
         }
         break;
     case 0xb1: {
         setAButtonIcon(2);
         staffactivated_setLiftHeight(gPlayerInteractTarget, 0);
-        if ((inner->buttonsJustPressed & 0x100) != 0) {
+        /* Hold-A Auto-Mash: keep holding A from wedging the staff straight into lifting. */
+        if (((inner->buttonsJustPressed | fhHoldAMashPulse()) & 0x100) != 0) {
             buttonDisable(0, PAD_BUTTON_A);
             gPlayerLiftRockPullAccum = 10.0f;
             ObjAnim_SetCurrentMove(obj, 0xac, 0.0f, 0);
@@ -3482,7 +3494,7 @@ int playerStateStaffLiftRock(GameObject* obj, PlayerState* state, f32 fv) {
         f32 prog;
         setAButtonIcon(2);
         gPlayerLiftRockPullAccum -= 1.0f;
-        if ((inner->buttonsJustPressedIfNotBusy & PAD_BUTTON_A) != 0 || getCurSeqNo() != 0) {
+        if (((inner->buttonsJustPressedIfNotBusy | fhHoldAMashPulse()) & PAD_BUTTON_A) != 0 || getCurSeqNo() != 0) {
             buttonDisable(0, PAD_BUTTON_A);
             gPlayerStaffSfxTimer = gPlayerStaffSfxTimer - fv;
             if (gPlayerStaffSfxTimer < 0.0f) {
@@ -15689,6 +15701,14 @@ static void playerApplyCheats(GameObject* obj, PlayerState* inner) {
                 mainSetBits(GAMEBIT_ITEM_Firefly_Count, 31);
                 mainSetBits(GAMEBIT_ITEM_FireflyNotShown_Count, 31);
             }
+        }
+    }
+    {
+        /* Max Fuel Cells: keep enough to pay for the dearest world-map trip (Dragon Rock, 15). */
+        static int sFuelTick;
+        if (fhConfigAmValue(FH_CHEAT_MAX_FUEL) != 0 && (sFuelTick++ % 30) == 0 &&
+            mainGetBit(GAMEBIT_ITEM_FuelCell_Count) < 15) {
+            mainSetBits(GAMEBIT_ITEM_FuelCell_Count, 15);
         }
     }
     {

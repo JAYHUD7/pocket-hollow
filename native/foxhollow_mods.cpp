@@ -886,6 +886,17 @@ std::vector<ModEntry> discover(const fs::path& root) {
     if (!fs::exists(entry.path() / "mod.json", error)) {
       continue;
     }
+    {
+      const std::string folder = to_lower(path_to_utf8(entry.path().filename()));
+      const char* rm = std::getenv("FOXHOLLOW_REMASTER");
+      const bool remaster = rm != nullptr && rm[0] == '1';
+      if (remaster && folder == "com.marcelus.hd-textures") {
+        continue;
+      }
+      if (!remaster && folder.rfind("zz.remaster", 0) == 0) {
+        continue;
+      }
+    }
     directories.push_back(entry.path());
   }
 

@@ -674,6 +674,25 @@ static void gameUpdate(void)
     if (screenBlankFrameCount == 0)
     {
         sceneRender(0, 0, 0, 0, 0, 0);
+        {
+            extern int aurora_fh_remaster_enabled(void);
+            extern void aurora_fh_postfx_scene_sun(float x, float y, float z, int valid);
+            extern void skyGetObjectLightDirection(GameObject * obj, f32 * x, f32 * y, f32 * z);
+            extern f32* Camera_GetViewMatrix(void);
+            if (aurora_fh_remaster_enabled()) {
+                GameObject* sunObj = Obj_GetPlayerObject();
+                f32 lx = 0.0f;
+                f32 ly = -1.0f;
+                f32 lz = 0.0f;
+                f32* vm = Camera_GetViewMatrix();
+                if (sunObj != NULL) {
+                    skyGetObjectLightDirection(sunObj, &lx, &ly, &lz);
+                }
+                aurora_fh_postfx_scene_sun(-(vm[0] * lx + vm[1] * ly + vm[2] * lz),
+                                           -(vm[4] * lx + vm[5] * ly + vm[6] * lz),
+                                           -(vm[8] * lx + vm[9] * ly + vm[10] * lz), sunObj != NULL);
+            }
+        }
         gScreensInterface->vtable->run(0);
         if (gGameLoopButtonObjectCount == 0)
         {

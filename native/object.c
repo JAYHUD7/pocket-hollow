@@ -1027,7 +1027,8 @@ void fhKrystalNoteAnimRow(const ModelFileHeader* file, const u8* row, int channe
 
 #ifdef __ANDROID__
 #include <android/log.h>
-#define FH_KFIX_LOG(...) __android_log_print(ANDROID_LOG_INFO, "fhkdiag", __VA_ARGS__)
+/* Krystal joint-fix diagnostics: off in normal builds (was logging up to 40 lines/s). */
+#define FH_KFIX_LOG(...) ((void)0)
 #else
 #include <stdio.h>
 #define FH_KFIX_LOG(...) fprintf(stderr, __VA_ARGS__)
@@ -1048,7 +1049,7 @@ static f32 fhKrystalMtxMaxColScale2(const f32* m) {
     return best;
 }
 
-static int fhKrystalJointMtxBad(const f32* m, const f32* root, const f32* parent, const ModelBone* bone) {
+static int fhJointMtxBadSlack(const f32* m, const f32* root, const f32* parent, const ModelBone* bone, f32 slack) {
     int q;
     for (q = 0; q < 12; q++) {
         if (!(m[q] == m[q]) || m[q] > 1.0e6f || m[q] < -1.0e6f) {
@@ -1065,13 +1066,17 @@ static int fhKrystalJointMtxBad(const f32* m, const f32* root, const f32* parent
             f32 dx = m[3] - parent[3];
             f32 dy = m[7] - parent[7];
             f32 dz = m[11] - parent[11];
-            f32 lim = 2.0f * sqrtf(h2) + 2.0f;
+            f32 lim = slack * (2.0f * sqrtf(h2) + 2.0f);
             if (dx * dx + dy * dy + dz * dz > lim * lim * s2) {
                 return 3;
             }
         }
     }
     return 0;
+}
+
+static int fhKrystalJointMtxBad(const f32* m, const f32* root, const f32* parent, const ModelBone* bone) {
+    return fhJointMtxBadSlack(m, root, parent, bone, 1.0f);
 }
 
 static void fhKrystalSanitizeJoints(ObjModel* model) {
@@ -1115,6 +1120,73 @@ static void fhKrystalSanitizeJoints(ObjModel* model) {
             sFhKrystalLastLocalValid[j] = 1;
         }
         PSMTXConcat((MtxPtr)pm, sFhKrystalLastLocal[j], (MtxPtr)m);
+    }
+}
+
+/* Fox: same repair as Krystal's, with its own state and a looser distance test so normal
+ * animation is never touched; it only replaces clearly broken joints (NaN, scale blow-up, or a
+ * joint thrown far from its parent), which show up as stretched "lines" off the model. */
+#ifdef __ANDROID__
+#define FH_FOXFIX_LOG(...) __android_log_print(ANDROID_LOG_INFO, "fhfoxfix", __VA_ARGS__)
+#else
+#define FH_FOXFIX_LOG(...) ((void)0)
+#endif
+static Mtx sFhFoxLastLocal[FH_KRYSTAL_MAX_JOINTS];
+static u8 sFhFoxLastLocalValid[FH_KRYSTAL_MAX_JOINTS];
+static ModelFileHeader* sFhFoxLastFile;
+void fhFoxSanitizeJoints(ObjModel* model) {
+    static u32 sLogBudgetFrame;
+    static u32 sFrame;
+    ModelFileHeader* file;
+    const f32* root;
+    int n, j;
+    if (model == NULL || model == sFhKrystalModel || model->file == NULL || model->file->jointData == NULL) {
+        return;
+    }
+    file = model->file;
+    if (file != sFhFoxLastFile) {
+        memset(sFhFoxLastLocalValid, 0, sizeof(sFhFoxLastLocalValid));
+        sFhFoxLastFile = file;
+    }
+    sFrame++;
+    n = (int)file->jointCount;
+    if (n > FH_KRYSTAL_MAX_JOINTS) {
+        n = FH_KRYSTAL_MAX_JOINTS;
+    }
+    root = (const f32*)ObjModel_GetJointMatrix((u8*)model, 0);
+    if (fhJointMtxBadSlack(root, NULL, NULL, NULL, 1.0f)) {
+        return;
+    }
+    for (j = 1; j < n; j++) {
+        const ModelBone* bone = (const ModelBone*)(file->jointData + j * sizeof(ModelBone));
+        int p = bone->parent;
+        f32* m;
+        f32* pm;
+        Mtx inv;
+        int why;
+        if (p < 0 || p >= j) {
+            continue;
+        }
+        m = (f32*)ObjModel_GetJointMatrix((u8*)model, j);
+        pm = (f32*)ObjModel_GetJointMatrix((u8*)model, p);
+        why = fhJointMtxBadSlack(m, root, pm, bone, 4.0f);
+        if (why == 0) {
+            if (PSMTXInverse((MtxPtr)pm, inv) != 0) {
+                PSMTXConcat(inv, (MtxPtr)m, sFhFoxLastLocal[j]);
+                sFhFoxLastLocalValid[j] = 1;
+            }
+            continue;
+        }
+        if (sFrame - sLogBudgetFrame >= 60) {
+            sLogBudgetFrame = sFrame;
+            FH_FOXFIX_LOG("FIX j=%d why=%d t=(%.1f,%.1f,%.1f) parent=(%.1f,%.1f,%.1f)", j, why, m[3], m[7], m[11],
+                          pm[3], pm[7], pm[11]);
+        }
+        if (!sFhFoxLastLocalValid[j]) {
+            PSMTXTrans(sFhFoxLastLocal[j], bone->head[0], bone->head[1], bone->head[2]);
+            sFhFoxLastLocalValid[j] = 1;
+        }
+        PSMTXConcat((MtxPtr)pm, sFhFoxLastLocal[j], (MtxPtr)m);
     }
 }
 

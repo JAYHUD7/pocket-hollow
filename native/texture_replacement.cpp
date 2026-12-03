@@ -1819,9 +1819,26 @@ StreamingStats process_streaming() noexcept {
   return stats;
 }
 
+void fh_log_texture_use(const TextureSourceKey& sourceKey, bool replaced) noexcept {
+  static int enabled = -1;
+  if (enabled < 0) {
+    const char* v = getenv("FOXHOLLOW_TEXLOG");
+    enabled = (v != nullptr && v[0] == '1') ? 1 : 0;
+  }
+  if (enabled == 0) {
+    return;
+  }
+  static absl::flat_hash_set<TextureSourceKey, SourceKeyHash> seen;
+  if (!seen.insert(sourceKey).second) {
+    return;
+  }
+  Log.info("fhtex {} {}", format_replacement_filename(sourceKey), replaced ? 1 : 0);
+}
+
 std::optional<ReplacementResult> find_source_replacement_locked(const GXTexObj_& obj,
                                                                 const TextureSourceKey& sourceKey) noexcept {
   const auto replacementKey = find_source_replacement_key_locked(sourceKey);
+  fh_log_texture_use(sourceKey, replacementKey.has_value());
   if (!replacementKey.has_value()) {
     const bool alwaysReportMissingKey = false; // Enable for debugging
     if (g_config.allowTextureDumps || alwaysReportMissingKey) {

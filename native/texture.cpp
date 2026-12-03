@@ -6,6 +6,7 @@
 #include "aurora/aurora.h"
 #include "texture.hpp"
 #include "texture_convert.hpp"
+#include "postfx.hpp"
 #include "../gx/gx_fmt.hpp"
 
 #include <algorithm>
@@ -320,7 +321,12 @@ wgpu::SamplerDescriptor TextureBind::get_descriptor() const noexcept {
     minLod = 0.f;
     maxLod = 0.f;
   }
-  if ((ref && ref->hasArbitraryMips) || !mipsEnabled) {
+  if (ref && ref->isReplacement && ref->mipCount > 1 && aurora_fh_remaster_enabled()) {
+    magFilter = wgpu::FilterMode::Linear;
+    minFilter = wgpu::FilterMode::Linear;
+    mipFilter = wgpu::MipmapFilterMode::Linear;
+    maxAnisotropy = 16;
+  } else if ((ref && ref->hasArbitraryMips) || !mipsEnabled) {
     maxAnisotropy = 1;
   } else if (maxAnisotropy > 1) {
     magFilter = wgpu::FilterMode::Linear;

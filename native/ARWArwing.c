@@ -1462,6 +1462,14 @@ void arwarwing_update(GameObject* obj) {
         arwarwing_initAttachments(obj, state);
         return;
     }
+    if (fhConfigAmValue(FH_CHEAT_ARWING_INV) != 0 && state->mode != ARWING_MODE_EXPLODE) {
+        if ((s8)state->maxHealth > 0) {
+            *(s8*)&state->health = *(s8*)&state->maxHealth;
+        }
+        if (state->bombCount < state->maxBombCount) {
+            state->bombCount = state->maxBombCount;
+        }
+    }
     mode = state->mode;
     if (mode == ARWING_MODE_EXPLODE) {
         timer = state->modeTimer - timeDelta;

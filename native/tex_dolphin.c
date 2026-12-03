@@ -1729,6 +1729,85 @@ static void mapBlockUnpackFile(MapBlockData* block, u8* raw, u32 rawOffset, u32 
     fhSwapU16Array((u8*)block + (uintptr_t)block->vertexTexCoords, (u32)block->texCoordCount * 2);
 }
 
+#include <android/log.h>
+#include <zlib.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int fhBakedLightingEnabled(void)
+{
+    static int cached = -1;
+    if (cached < 0)
+    {
+        const char* rm = getenv("FOXHOLLOW_REMASTER");
+        cached = 0;
+        if (rm != NULL && rm[0] == '1')
+        {
+            FILE* mj = fopen("/storage/emulated/0/pocket-hollow/mods/zz.remaster-ai/mod.json", "rb");
+            if (mj != NULL)
+            {
+                char buf[2048];
+                size_t n = fread(buf, 1, sizeof(buf) - 1, mj);
+                fclose(mj);
+                buf[n] = 0;
+                cached = strstr(buf, "\"enabled\": false") == NULL ? 1 : 0;
+            }
+        }
+    }
+    return cached;
+}
+
+static u8* fhLoadBakedBlock(u8* raw, int* size)
+{
+    char path[160];
+    FILE* fp;
+    long len;
+    u8* repl;
+    uLong crc;
+    if (!fhBakedLightingEnabled())
+    {
+        return raw;
+    }
+    crc = crc32(0L, raw, (uInt)*size);
+    snprintf(path, sizeof(path), "/storage/emulated/0/pocket-hollow/mods/zz.remaster-ai/lighting/%08lx.bin",
+             (unsigned long)crc);
+    fp = fopen(path, "rb");
+    if (fp == NULL)
+    {
+        return raw;
+    }
+    fseek(fp, 0, SEEK_END);
+    len = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+    if (len < 0xa4 || len > 0x32000)
+    {
+        fclose(fp);
+        return raw;
+    }
+    repl = mmAlloc((u32)len, 5, 0);
+    if (repl == NULL)
+    {
+        fclose(fp);
+        return raw;
+    }
+    if (fread(repl, 1, (size_t)len, fp) != (size_t)len)
+    {
+        fclose(fp);
+        mm_free(repl);
+        return raw;
+    }
+    fclose(fp);
+    mm_free(raw);
+    *size = (int)len;
+    {
+        static int swapped = 0;
+        swapped++;
+        __android_log_print(4, "foxhollow", "fhlight: swapped block %08lx (%d total)", (unsigned long)crc, swapped);
+    }
+    return repl;
+}
+
 MapBlockData* MapBlock_loadFromFile(int blockId)
 {
     int compressedLen;
@@ -1781,6 +1860,7 @@ MapBlockData* MapBlock_loadFromFile(int blockId)
         return 0;
     }
     loadAndDecompressDataFile(MLDF_FILEID_BLOCKS_BIN_A, raw, blockOff, compressedLen, 0, 0, 0);
+    raw = fhLoadBakedBlock(raw, &decompressedSize);
     if (decompressedSize < 0xa4)
     {
         mm_free(raw);

@@ -328,23 +328,36 @@ u16 padGetTriggers(int port) {
 }
 
 u8 gFhForceAutoMashA = 0;
-static u32 fhAutoMashAButton(int port) {
-    static u32 sLastTick = 0xFFFFFFFFu;
-    static u8 sHoldCounter = 0;
-    static u32 sCachedPulse = 0;
-    u8 active = gFhForceAutoMashA;
-    gFhForceAutoMashA = 0;
-    const char* holdAEnv = getenv("FOXHOLLOW_HOLD_A"); if ((holdAEnv && holdAEnv[0] == '0') || port != 0 || active == 0 || (gPadButtonsHeld[0] & PAD_BUTTON_A) == 0) {
-        sHoldCounter = 0;
-        sCachedPulse = 0;
+/* Hold-A Auto-Mash: while the mod is on and A is held, report a fresh A press 30 times a
+ * second, timed by the clock so the rate does not depend on how often the game reads the pad.
+ * The first press lands the moment A goes down. */
+#include <SDL3/SDL_timer.h>
+int fhHoldAMashHeld(void) {
+    const char* holdAEnv = getenv("FOXHOLLOW_HOLD_A");
+    return !(holdAEnv && holdAEnv[0] == '0') && (gPadButtonsHeld[0] & PAD_BUTTON_A) != 0;
+}
+u32 fhHoldAMashPulse(void) {
+    static Uint64 sNextPressNs = 0;
+    const Uint64 periodNs = 1000000000ULL / 30;
+    Uint64 now;
+    if (!fhHoldAMashHeld()) {
+        sNextPressNs = 0;
         return 0;
     }
-    if (sLastTick != gFhInputTraceFrame) {
-        sLastTick = gFhInputTraceFrame;
-        sHoldCounter++;
-        sCachedPulse = ((sHoldCounter % 2) == 1) ? PAD_BUTTON_A : 0;
+    now = SDL_GetTicksNS();
+    if (sNextPressNs != 0 && now + 3000000ULL < sNextPressNs) {
+        return 0; /* 3 ms slack so a 60 Hz reader lands on every second read */
     }
-    return sCachedPulse;
+    sNextPressNs = (sNextPressNs == 0 || now > sNextPressNs + periodNs) ? now + periodNs : sNextPressNs + periodNs;
+    return PAD_BUTTON_A;
+}
+static u32 fhAutoMashAButton(int port) {
+    u8 active = gFhForceAutoMashA;
+    gFhForceAutoMashA = 0;
+    if (port != 0 || active == 0) {
+        return 0;
+    }
+    return fhHoldAMashPulse();
 }
 u32 getButtonsJustPressedIfNotBusy(int port) {
     if (port > 0) {

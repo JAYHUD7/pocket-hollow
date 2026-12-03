@@ -2736,6 +2736,284 @@ static int fhKrystalStaffGrip(GameObject* parent, int* pmodel, int joint, const 
     return 1;
 }
 
+static const s16 sFhKrystalStaffUprightMoves[] = {0x4, 0x87, 0x43, 0x88, 0x7f};
+
+static f32 fhStaffTiltDeg(const f32* m, int* outCol) {
+    int c;
+    int best = 0;
+    f32 bestR = -1.0f;
+    f32 r;
+    for (c = 0; c < 3; c++) {
+        f32 len = sqrtf(m[c] * m[c] + m[4 + c] * m[4 + c] + m[8 + c] * m[8 + c]);
+        if (len <= 0.0f) {
+            continue;
+        }
+        r = fabsf(m[4 + c]) / len;
+        if (r > bestR) {
+            bestR = r;
+            best = c;
+        }
+    }
+    if (outCol != NULL) {
+        *outCol = best;
+    }
+    if (bestR > 1.0f) {
+        bestR = 1.0f;
+    }
+    return bestR < 0.0f ? 90.0f : acosf(bestR) * 57.29578f;
+}
+
+static void fhKrystalStaffUpright(GameObject* parent, f32* m, int advance) {
+    static f32 sBlend;
+    f32 target = 0.0f;
+    f32 tilt;
+    f32 fade;
+    f32 v[3];
+    f32 k[3];
+    f32 len;
+    f32 ang;
+    f32 cs;
+    f32 sn;
+    f32 sign;
+    int col;
+    int c;
+    int i;
+    for (i = 0; i < (int)(sizeof(sFhKrystalStaffUprightMoves) / sizeof(sFhKrystalStaffUprightMoves[0])); i++) {
+        if (sFhKrystalStaffUprightMoves[i] == parent->anim.currentMove) {
+            target = 1.0f;
+            break;
+        }
+    }
+    if (advance) {
+        f32 step = 0.15f * timeDelta;
+        if (step > 1.0f) {
+            step = 1.0f;
+        }
+        sBlend += (target - sBlend) * step;
+        if (sBlend < 0.001f) {
+            sBlend = 0.0f;
+        }
+    }
+    if (sBlend <= 0.0f) {
+        return;
+    }
+    tilt = fhStaffTiltDeg(m, &col);
+    if (tilt >= 30.0f || tilt <= 0.01f) {
+        return;
+    }
+    fade = tilt <= 15.0f ? 1.0f : (30.0f - tilt) / 15.0f;
+    len = sqrtf(m[col] * m[col] + m[4 + col] * m[4 + col] + m[8 + col] * m[8 + col]);
+    v[0] = m[col] / len;
+    v[1] = m[4 + col] / len;
+    v[2] = m[8 + col] / len;
+    sign = v[1] < 0.0f ? -1.0f : 1.0f;
+    k[0] = -v[2] * sign;
+    k[1] = 0.0f;
+    k[2] = v[0] * sign;
+    len = sqrtf(k[0] * k[0] + k[2] * k[2]);
+    if (len <= 1.0e-6f) {
+        return;
+    }
+    k[0] /= len;
+    k[2] /= len;
+    ang = (tilt / 57.29578f) * fade * sBlend;
+    cs = cosf(ang);
+    sn = sinf(ang);
+    for (c = 0; c < 3; c++) {
+        f32 x = m[c];
+        f32 y = m[4 + c];
+        f32 z = m[8 + c];
+        f32 d = k[0] * x + k[2] * z;
+        f32 cx = -k[2] * y;
+        f32 cy = k[2] * x - k[0] * z;
+        f32 cz = k[0] * y;
+        m[c] = x * cs + cx * sn + k[0] * d * (1.0f - cs);
+        m[4 + c] = y * cs + cy * sn;
+        m[8 + c] = z * cs + cz * sn + k[2] * d * (1.0f - cs);
+    }
+}
+
+int fhKrystalFoxJointDelta(void* parentPtr, int joint, f32* outDelta);
+
+#define FH_KRYSTAL_STAFF_TIP_LEN 18.0f
+
+#define FH_KRYSTAL_SWITCH_DEPTH 9.0f
+#define FH_KRYSTAL_SWITCH_DROP 1.9f
+#define FH_KRYSTAL_SWITCH_SIDE 3.0f
+#define FH_KRYSTAL_SWITCH_TURN_SIDE 5.0f
+#define FH_KRYSTAL_SWITCH_TURN_MOVE 0xdf
+
+float fhKrystalStaffTuneDrop(void) {
+    return FH_KRYSTAL_SWITCH_DROP;
+}
+
+static f32 fhKrystalStaffTipLen(GameObject* staff, f32 dir) {
+    ObjModel* sm;
+    ModelFileHeader* hf;
+    Mtx j0inv;
+    Mtx local;
+    f32 best = 0.0f;
+    f32 z;
+    f32 base;
+    int n;
+    int i;
+    if (staff == NULL) {
+        return FH_KRYSTAL_STAFF_TIP_LEN;
+    }
+    sm = Obj_GetActiveModel(staff);
+    if (sm == NULL || (hf = sm->file) == NULL || hf->jointData == NULL) {
+        return FH_KRYSTAL_STAFF_TIP_LEN;
+    }
+    n = hf->jointCount;
+    if (n <= 1 || n > 32) {
+        return FH_KRYSTAL_STAFF_TIP_LEN;
+    }
+    if (PSMTXInverse((MtxPtr)ObjModel_GetJointMatrix((u8*)sm, 0), j0inv) == 0) {
+        return FH_KRYSTAL_STAFF_TIP_LEN;
+    }
+    for (i = 1; i < n; i++) {
+        PSMTXConcat(j0inv, (MtxPtr)ObjModel_GetJointMatrix((u8*)sm, i), local);
+        z = local[2][3] * dir;
+        if (z > best) {
+            best = z;
+        }
+    }
+    base = ((const ModelBone*)hf->jointData)->head[2] * dir;
+    best += base;
+    if (best < 4.0f || best > 80.0f) {
+        return FH_KRYSTAL_STAFF_TIP_LEN;
+    }
+    return best;
+}
+
+static void fhKrystalStaffAimSlot(GameObject* parent, GameObject* staff, int joint, const f32* gripOff, f32* m,
+                                  int advance) {
+    static f32 sBlend;
+    static f32 sTipLen = FH_KRYSTAL_STAFF_TIP_LEN;
+    static f32 sDir = 1.0f;
+    static f32 sSideUp;
+    f32 target;
+    f32 d[3];
+    f32 a[3];
+    f32 b[3];
+    f32 k[3];
+    f32 len;
+    f32 blen;
+    f32 tipW;
+    f32 slide;
+    f32 cs;
+    f32 sn;
+    f32 ang;
+    int mv = parent->anim.currentMove;
+    int c;
+    target = (mv >= 0xdd && mv <= 0xe5) ? 1.0f : 0.0f;
+    if (advance) {
+        f32 step = 0.2f * timeDelta;
+        if (step > 1.0f) {
+            step = 1.0f;
+        }
+        sBlend += (target - sBlend) * step;
+        if (sBlend < 0.001f) {
+            sBlend = 0.0f;
+        }
+    }
+    if (sBlend <= 0.0f || joint < 0 || !fhKrystalFoxJointDelta((void*)parent, joint, d)) {
+        return;
+    }
+    {
+        f32 pw[16];
+        f32 fl;
+        f32 ml;
+        f32 fd;
+        Obj_BuildWorldTransformMatrix(parent, pw, 0);
+        fl = sqrtf(pw[0] * pw[0] + pw[4] * pw[4] + pw[8] * pw[8]);
+        if (advance) {
+            f32 want = mv == FH_KRYSTAL_SWITCH_TURN_MOVE ? FH_KRYSTAL_SWITCH_TURN_SIDE : 0.0f;
+            f32 st = 0.15f * timeDelta;
+            if (st > 1.0f) {
+                st = 1.0f;
+            }
+            sSideUp += (want - sSideUp) * st;
+        }
+        if (fl > 0.0f) {
+            f32 side = FH_KRYSTAL_SWITCH_SIDE + sSideUp;
+            d[0] += pw[0] / fl * side;
+            d[1] += pw[4] / fl * side;
+            d[2] += pw[8] / fl * side;
+        }
+        fl = sqrtf(pw[2] * pw[2] + pw[6] * pw[6] + pw[10] * pw[10]);
+        ml = sqrtf(m[2] * m[2] + m[6] * m[6] + m[10] * m[10]);
+        if (fl > 0.0f && ml > 0.0f) {
+            fd = -(m[2] * pw[2] + m[6] * pw[6] + m[10] * pw[10]) / (fl * ml);
+            if (fd > 0.5f) {
+                sDir = 1.0f;
+            } else if (fd < -0.5f) {
+                sDir = -1.0f;
+            }
+        }
+    }
+    if (advance && target > 0.0f) {
+        sTipLen = fhKrystalStaffTipLen(staff, sDir);
+    }
+    d[0] -= gripOff[0];
+    d[1] -= gripOff[1];
+    d[2] -= gripOff[2];
+    len = sqrtf(m[2] * m[2] + m[6] * m[6] + m[10] * m[10]);
+    if (len <= 0.0f) {
+        return;
+    }
+    tipW = sTipLen * len;
+    a[0] = sDir * m[2] / len;
+    a[1] = sDir * m[6] / len;
+    a[2] = sDir * m[10] / len;
+    b[0] = d[0] + a[0] * tipW;
+    b[1] = d[1] + a[1] * tipW;
+    b[2] = d[2] + a[2] * tipW;
+    blen = sqrtf(b[0] * b[0] + b[1] * b[1] + b[2] * b[2]);
+    if (blen <= 0.0f) {
+        return;
+    }
+    b[0] /= blen;
+    b[1] /= blen;
+    b[2] /= blen;
+    k[0] = a[1] * b[2] - a[2] * b[1];
+    k[1] = a[2] * b[0] - a[0] * b[2];
+    k[2] = a[0] * b[1] - a[1] * b[0];
+    sn = sqrtf(k[0] * k[0] + k[1] * k[1] + k[2] * k[2]);
+    cs = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    if (sn > 1.0e-6f) {
+        k[0] /= sn;
+        k[1] /= sn;
+        k[2] /= sn;
+        ang = atan2f(sn, cs) * sBlend;
+        if (ang > 0.6f) {
+            ang = 0.6f;
+        }
+        cs = cosf(ang);
+        sn = sinf(ang);
+        for (c = 0; c < 3; c++) {
+            f32 x = m[c];
+            f32 y = m[4 + c];
+            f32 z = m[8 + c];
+            f32 dt = k[0] * x + k[1] * y + k[2] * z;
+            f32 cx = k[1] * z - k[2] * y;
+            f32 cy = k[2] * x - k[0] * z;
+            f32 cz = k[0] * y - k[1] * x;
+            m[c] = x * cs + cx * sn + k[0] * dt * (1.0f - cs);
+            m[4 + c] = y * cs + cy * sn + k[1] * dt * (1.0f - cs);
+            m[8 + c] = z * cs + cz * sn + k[2] * dt * (1.0f - cs);
+        }
+    }
+    len = sqrtf(m[2] * m[2] + m[6] * m[6] + m[10] * m[10]);
+    if (len <= 0.0f) {
+        return;
+    }
+    slide = sDir * (blen - tipW - FH_KRYSTAL_SWITCH_DEPTH) * sBlend / len;
+    m[3] += m[2] * slide;
+    m[7] += m[6] * slide;
+    m[11] += m[10] * slide;
+}
+
 static void objRenderChild(GameObject* child, GameObject* parent, u8 isShadow) {
     f32 res[3];
     MatrixTransform blk;
@@ -2744,6 +3022,8 @@ static void objRenderChild(GameObject* child, GameObject* parent, u8 isShadow) {
     f32 dx, dz;
     int off;
     int stowedKrystal = 0;
+    int gripJoint = -1;
+    f32 gripOff[3] = {0.0f, 0.0f, 0.0f};
     f32* mtx;
     if (child->anim.rootMotionScale == 0.0f) {
         curObjMtx = 0;
@@ -2778,6 +3058,10 @@ static void objRenderChild(GameObject* child, GameObject* parent, u8 isShadow) {
             mtx = (f32*)ObjModel_GetJointMatrix((u8*)pmodel, j);
             if (child == gPlayerPathObject && !stowedKrystal && fhKrystalIsActive((void*)parent) &&
                 fhKrystalStaffGrip(parent, pmodel, j, mtx, wm)) {
+                gripOff[0] = wm[3] - mtx[3];
+                gripOff[1] = wm[7] - mtx[7];
+                gripOff[2] = wm[11] - mtx[11];
+                gripJoint = j;
                 mtx = wm;
             } else if (fhKrystalPropRetarget((void*)parent, (void*)child, j, kd)) {
                 int q;
@@ -2816,6 +3100,10 @@ static void objRenderChild(GameObject* child, GameObject* parent, u8 isShadow) {
         blk.rotZ = pr->rot[2];
         setMatrixFromObjectTransposed(&blk, m2);
         PSMTXConcat((MtxPtr)mtx, (MtxPtr)m2, (MtxPtr)m2);
+        if (child == gPlayerPathObject && !stowedKrystal && fhKrystalIsActive((void*)parent)) {
+            fhKrystalStaffUpright(parent, m2, isShadow == 0);
+            fhKrystalStaffAimSlot(parent, child, gripJoint, gripOff, m2, isShadow == 0);
+        }
     }
     if (isShadow == 0) {
         GameObject* space;

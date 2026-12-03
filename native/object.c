@@ -690,6 +690,16 @@ static int fhKrystalChainDelta(int joint, const f32* rootMtx, f32* outDelta) {
     return j < 0;
 }
 
+int fhKrystalFoxJointDelta(void* parentPtr, int joint, f32* outDelta) {
+    GameObject* parent = (GameObject*)parentPtr;
+    f32 rootMtx[16];
+    if (!fhKrystalIsActive(parent)) {
+        return 0;
+    }
+    Obj_BuildWorldTransformMatrix(parent, rootMtx, 0);
+    return fhKrystalChainDelta(joint, rootMtx, outDelta);
+}
+
 int fhKrystalFingerGripDelta(int joint, int upTo, f32* outDelta) {
     ModelFileHeader* kf;
     ModelFileHeader* ff;
@@ -826,9 +836,43 @@ int fhKrystalPropRetarget(void* parentPtr, void* childPtr, int joint, f32* outDe
     return 1;
 }
 
+float fhKrystalStaffTuneDrop(void);
+
+static void fhKrystalSwitchBodyDrop(GameObject* obj, ObjModel* model) {
+    static f32 sBlend;
+    f32 target;
+    f32 drop;
+    int mv;
+    int i;
+    if (obj == NULL || model != sFhKrystalModel || !fhKrystalIsActive(obj)) {
+        return;
+    }
+    mv = obj->anim.currentMove;
+    target = (mv >= 0xdd && mv <= 0xe5) ? 1.0f : 0.0f;
+    {
+        f32 step = 0.2f * timeDelta;
+        if (step > 1.0f) {
+            step = 1.0f;
+        }
+        sBlend += (target - sBlend) * step;
+        if (sBlend < 0.001f) {
+            sBlend = 0.0f;
+        }
+    }
+    drop = fhKrystalStaffTuneDrop() * sBlend;
+    if (drop == 0.0f) {
+        return;
+    }
+    for (i = 0; i < (int)model->file->jointCount; i++) {
+        f32* m = (f32*)ObjModel_GetJointMatrix((u8*)model, i);
+        m[7] -= drop;
+    }
+}
+
 void fhKrystalApplySeqBodyShift(GameObject* obj, ObjModel* model, const f32* rootMtx) {
     f32 delta[3];
     int i;
+    fhKrystalSwitchBodyDrop(obj, model);
     if (obj == NULL || rootMtx == NULL || !fhKrystalSeqHandDelta(obj, model, rootMtx, delta)) {
         return;
     }

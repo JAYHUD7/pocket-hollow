@@ -274,6 +274,10 @@ volatile int gFhFreeCamActive = 0;
 JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeOnR3Pressed(JNIEnv* e, jclass c) { (void)e; (void)c; gFhR3Pressed = 1; }
 JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeSetFreeCamActive(JNIEnv* e, jclass c, jint v) { (void)e; (void)c; gFhFreeCamActive = v; }
 #endif
+volatile int gFhMoonHeld = 0;
+#ifdef __ANDROID__
+JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeSetMoonHeld(JNIEnv* e, jclass c, jint v) { (void)e; (void)c; gFhMoonHeld = v; }
+#endif
 
 
 static volatile int gFhDirectKrystal = -1;

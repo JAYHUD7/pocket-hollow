@@ -10213,6 +10213,16 @@ int playerBuildWallPlaneProbe(GameObject* p1, PlayerState* state, TrackBBoxHit* 
     return 0;
 }
 
+static f32 playerFhSpeedBoostMul(PlayerState* p, BaddieState* bs) {
+    static const f32 sFhSpeedMul[4] = {1.0f, 1.25f, 1.5f, 2.0f};
+    int sp = fhConfigAmValue(FH_CHEAT_SPEED);
+    if (sp > 0 && sp < 4 && bs->controlMode == 2 && !p->flags3F0.b20 && !p->flags3F0.b08 && !p->flags3F0.b04 &&
+        !p->flags3F0.b02) {
+        return sFhSpeedMul[sp];
+    }
+    return 1.0f;
+}
+
 int playerBuildWallTransitionProbe(GameObject* obj, TrackBBoxHit* hit, PlayerState* state, f32* vec, f32 fa, f32 fb) {
     f32* dp;
     f32* px2;
@@ -10244,7 +10254,7 @@ int playerBuildWallTransitionProbe(GameObject* obj, TrackBBoxHit* hit, PlayerSta
 
     mode = 0;
     inner = obj->extra;
-    if (fa <= inner->baddie.animSpeedA * fb || fa <= 3.5f) {
+    if (fa <= inner->baddie.animSpeedA * playerFhSpeedBoostMul(inner, &inner->baddie) * fb || fa <= 3.5f) {
         s8 st = hit->surfaceType;
         if (st == 2 || st == 0x11) {
             mode = 4;
@@ -13846,13 +13856,9 @@ void playerUpdateVelocityFromMotion(GameObject* a, PlayerState* b, BaddieState* 
             f30v = f30v + b->waterCurrentVelB;
         }
         {
-            static const f32 sFhSpeedMul[4] = {1.0f, 1.25f, 1.5f, 2.0f};
-            int sp = fhConfigAmValue(FH_CHEAT_SPEED);
-            if (sp > 0 && sp < 4 && baddieState->controlMode == 2 && !b->flags3F0.b20 && !b->flags3F0.b08 &&
-                !b->flags3F0.b04 && !b->flags3F0.b02) {
-                f31v *= sFhSpeedMul[sp];
-                f30v *= sFhSpeedMul[sp];
-            }
+            f32 mul = playerFhSpeedBoostMul(b, baddieState);
+            f31v *= mul;
+            f30v *= mul;
         }
         v.rotX = b->yaw;
         v.rotY = 0;
@@ -15813,8 +15819,17 @@ void playerUpdate(GameObject* obj) {
     playerUpdateVelocityFromMotion(obj, inner, &inner->baddie, dt);
     {
         static const u16 sFhMoonBtn[4] = {0, PAD_TRIGGER_Z, PAD_BUTTON_UP, PAD_BUTTON_Y};
+        extern int gFhMoonJumpBlock;
+        extern volatile int gFhMoonHeld;
         int mj = fhConfigAmValue(FH_CHEAT_MOON_JUMP);
-        if (mj > 0 && mj < 4 && (inner->buttonsHeld & sFhMoonBtn[mj]) != 0 &&
+        int blocked = gFhMoonJumpBlock > 0;
+        int held;
+        if (blocked) {
+            gFhMoonJumpBlock--;
+        }
+        held = (mj > 0 && mj < 4 && (inner->buttonsHeld & sFhMoonBtn[mj]) != 0) ||
+               (mj > 0 && mj <= 4 && (gFhMoonHeld & (mj == 4 ? 3 : 2)) != 0);
+        if (!blocked && held &&
             (inner->baddie.controlMode == 1 || inner->baddie.controlMode == 2) && !inner->flags3F0.b20 &&
             obj->anim.velocityY < 1.2f) {
             obj->anim.velocityY = 1.2f;

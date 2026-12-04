@@ -505,6 +505,9 @@ void Obj_BuildWorldTransformMatrix(GameObject* obj, f32* mtx, int flags) {
     }
 }
 
+/* Must match FH_KRYSTAL_MODEL_ID in model.c; a private id so the original cutscene Krystal
+ * (real model 1256) keeps her own model and animations. */
+#define FH_KRYSTAL_SWAP_MODEL_ID 0x7E00
 static int sFhPlayerLoadFlags = 0x1cb;
 static ObjModel* sFhKrystalModel = NULL;
 static GameObject* sFhKrystalOwner = NULL;
@@ -552,7 +555,7 @@ static ObjModel* fhKrystalEnsureModel(GameObject* obj) {
         return sFhKrystalModel;
     }
     fhKrystalFreeModel();
-    raw = (u8*)ObjModel_Load(-1256, sFhPlayerLoadFlags, &kSize);
+    raw = (u8*)ObjModel_Load(-FH_KRYSTAL_SWAP_MODEL_ID, sFhPlayerLoadFlags, &kSize);
     if (raw == NULL || kSize <= 0) {
         return NULL;
     }
@@ -1331,7 +1334,7 @@ static void fhKrystalOnObjectFree(GameObject* obj) {
 
 static int fhKrystalActorModelId(ObjModelInstance* def, int id) {
     if (id == 1 && def != NULL && def->dllId == 198 && fhConfigKrystalSwap() != 0) {
-        return 1256;
+        return FH_KRYSTAL_SWAP_MODEL_ID;
     }
     return id;
 }

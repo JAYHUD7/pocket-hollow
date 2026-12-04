@@ -28,6 +28,7 @@
 extern s8 fhPadGetRawCX(void);
 extern s8 fhPadGetRawCY(void);
 #include "string.h"
+extern f32 gFhFovBoostBase, gFhFovBoostApplied; /* FOV boost: base vs boosted fov, for screen-size cull compensation in shader.c */
 
 typedef struct CameraModeNormalSlideTransform {
     s16 angles[3];
@@ -1053,7 +1054,7 @@ void CameraModeNormal_update(CameraObject* camera) {
                                    camera->anim.parent);
     CameraModeNormal_updateSlide(camera, target[0], gCameraModeNormalState->verticalUpperBound,
                                  gCameraModeNormalState->verticalLowerBound);
-    if (fhConfigFovBoost() != 0 && target[0]->anim.classId == 1) { f32 nf = gCameraModeNormalState->fov + (f32)fhConfigFovBoost(); camera->fov = nf > 85.0f ? 85.0f : (nf < 20.0f ? 20.0f : nf); }
+    if (fhConfigFovBoost() != 0 && target[0]->anim.classId == 1) { f32 nf = gCameraModeNormalState->fov + (f32)fhConfigFovBoost(); camera->fov = nf > 85.0f ? 85.0f : (nf < 20.0f ? 20.0f : nf); gFhFovBoostBase = gCameraModeNormalState->fov; gFhFovBoostApplied = camera->fov; } else { gFhFovBoostBase = 0.0f; gFhFovBoostApplied = 0.0f; }
 
     if (fhConfigFreeCamera() != 0 && target[0]->anim.classId == 1 && camera->anim.parent == NULL) {
         static f32 sAmWorldYaw = 0.0f, sAmFreePitch = 0.18f;

@@ -55,7 +55,10 @@ void fhKrystalNoteAnimRow(const ModelFileHeader* file, const u8* row, int channe
 void fhKrystalPinFlapJoints(ObjModel* model);
 void fhFoxSanitizeJoints(ObjModel* model);
 extern void* gFhPlayerObj;
-#define FH_KRYSTAL_MODEL_ID 1256
+/* Private id for the swap Krystal model (loaded from animtest/MODELS.bin). Must not be a real
+ * game model id: 1256 is the original cutscene Krystal (AnimKrystal 0x774), and reusing it made
+ * that NPC load this model with Fox's animation tables (hung too low in the KP cutscene). */
+#define FH_KRYSTAL_MODEL_ID 0x7E00
 #define FH_KRYSTAL_ANIM_SOURCE_ID 1
 int mergeTableFiles(void* table, int id, int idx, int count_);
 extern uintptr_t gResourceFileBuffers[];

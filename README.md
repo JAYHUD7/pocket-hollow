@@ -10,7 +10,7 @@ A 120 FPS build was developed and tested, but it isn't really playable on phones
 ## What's New in v1.7.3
 
 ### Fixes
-- **Disappearing targets with a wider FOV:** with Field of View raised above Default, small far-away objects could vanish. One example is the red target you shoot to open a gate in Ocean Force Point Temple. The game hides objects once they get too small on screen, and a wider FOV makes everything smaller. Objects now appear and disappear at the same distances as at the default FOV, while you keep the wider view.
+- **Disappearing targets with a wider FOV:** with Field of View raised above Default, small far-away objects could vanish. One example is the red target you shoot to open a gate at the final Krazoa Spirit. The game hides objects once they get too small on screen, and a wider FOV makes everything smaller. Objects now appear and disappear at the same distances as at the default FOV, while you keep the wider view.
 - **Krystal in the Krazoa Palace cutscene:** in the scene where Fox catches Krystal at the edge of the pit, she hung too low and was out of the shot when Fox reaches down to help her up. Playable Krystal's model was using the same model number as the cutscene Krystal, so the cutscene loaded the wrong model and animations for her. Playable Krystal now has her own number, and the cutscene plays like the original again.
 
 ## v1.7.2

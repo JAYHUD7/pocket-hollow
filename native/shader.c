@@ -3139,7 +3139,7 @@ int ViewFrustum_IsSphereVisible(float* center, float radius)
 
 
 /* FOV boost (66.c) widens the camera, which shrinks every object's projected
- * size and pushes small far objects (e.g. DFP shoot targets) under the < 10
+ * size and pushes small far objects (e.g. the gate target at the final Krazoa Spirit) under the < 10
  * screen-size cull below. Measure size as if at the unboosted FOV instead. */
 f32 gFhFovBoostBase = 0.0f;
 f32 gFhFovBoostApplied = 0.0f;

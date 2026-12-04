@@ -1,29 +1,35 @@
-# Pocket-Hollow v1.7.2 — Open Source Files
+# Pocket-Hollow v1.7.3 — Open Source Files
 
-Contains the Android launcher sources (`android/`) and all 73 modified native C/C++/header port files (`native/`), plus the native `CMakeLists.txt`.
+Contains the Android launcher sources (`android/`) and all 74 modified native C/C++/header port files (`native/`), plus the native `CMakeLists.txt`.
 
 All in-game options live in the Extra Options menu (the PDA): press `L3 + R3` together, then use `L` / `R` to switch tabs. Settings are saved automatically.
 
 ## About 120 FPS
 A 120 FPS build was developed and tested, but it isn't really playable on phones yet: keeping it from overheating took underclocking the device and an active cooling fan, and it still ran hot. Since most phones are passively cooled and can't be underclocked, 120 FPS has been shelved and that work went into the 60 FPS build instead.
 
-## What's New in v1.7.2
+## What's New in v1.7.3
 
-### HD HUD and UI by CYB3RTR0N
+### Fixes
+- **Disappearing targets with a wider FOV:** with Field of View raised above Default, small far-away objects could vanish. One example is the red target you shoot to open a gate in Ocean Force Point Temple. The game hides objects once they get too small on screen, and a wider FOV makes everything smaller. Objects now appear and disappear at the same distances as at the default FOV, while you keep the wider view.
+- **Krystal in the Krazoa Palace cutscene:** in the scene where Fox catches Krystal at the edge of the pit, she hung too low and was out of the shot when Fox reaches down to help her up. Playable Krystal's model was using the same model number as the cutscene Krystal, so the cutscene loaded the wrong model and animations for her. Playable Krystal now has her own number, and the cutscene plays like the original again.
+
+## v1.7.2
+
+#### HD HUD and UI by CYB3RTR0N
 - The bundled HD Textures now use **CYB3RTR0N's HD HUD and UI** (health, magic bar, C-menu, icons, maps and more) on top of Marcelus's HD world textures. Huge thanks to CYB3RTR0N.
 - The launcher now notices when the bundled HD pack has changed and unpacks it again, so updating from an older version actually gives you the new HUD.
 
-### Extra Options Menu
+#### Extra Options Menu
 - **Six tabs:** Camera, Character, Controls, Cheats, Mods and Trophies. The Gameplay tab has been removed.
 - **Cheats tab reorganized** so similar cheats sit together: health and invincibility, then items, then movement, then the puzzle and challenge helpers.
 - **New cheat: Max Fuel Cells**, which keeps your fuel cells topped up to 15, enough for any Arwing trip on the world map. Fuel cells out in the world are left alone, so you can still collect them.
 - **Climb Speed** moved from Gameplay into the Cheats tab.
 - **Removed:** Skip Cutscenes and Instant Dialogue Text.
 
-### Launcher
+#### Launcher
 - The launcher is now translated into **French, German, Italian and Spanish**.
 
-### Fixes
+#### Fixes
 - **Hold-A Auto-Mash:** works again for rock lifting and both strength tests (LightFoot Village and the Krazoa test). Holding `A` counts as 30 presses a second, starting the moment you press it. Walk up to a rock and hold `A`: Fox puts the staff under it and lifts it in one go.
 - **Vulkan switching to OpenGL ES by itself:** the launcher's crash check could flip the renderer to OpenGL ES after a single launch that didn't finish, or because of another Pocket-Hollow build on the same phone. It now only switches after two failed starts in a row, keeps its marker in the app's private storage, and tells you on screen if it ever switches.
 - **Fox's stretched polygons:** Fox would sometimes have stretched lines shooting off his model for a moment while jumping. Broken bone positions are now caught and repaired for Fox the same way they already were for Krystal.
@@ -33,7 +39,7 @@ A 120 FPS build was developed and tested, but it isn't really playable on phones
 - **Moon Jump controls:** a new Hold LB option, plus an on-screen **MOON** button when touch controls are showing.
 - **Fixes:** ledge auto-jumps at 2x Speed Boost; Krystal's staff lining up in switches and keyholes; Krystal's boost staff standing straight; Moon Jump skipping map loads (it now switches off near loading spots).
 
-## Extra Options Reference (v1.7.2)
+## Extra Options Reference (v1.7.3)
 
 ### Camera
 - **Field of View:** Closest / Closer / Default / +10° / +15° / +20° / +25°. The closer settings zoom the lens, so the camera never fights the game's own camera logic.

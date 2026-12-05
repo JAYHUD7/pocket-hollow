@@ -1,4 +1,4 @@
-# Pocket-Hollow v2.0 — Open Source Files
+# Pocket-Hollow v2.0.1 — Open Source Files
 
 Contains the Android launcher sources (`android/`) and all 84 modified native C/C++/header port files (`native/`), plus the native `CMakeLists.txt`.
 
@@ -7,7 +7,11 @@ All in-game options live in the PDA menu: press `L3 + R3` together (or the gear 
 ## About 120 FPS
 A 120 FPS build was developed and tested, but it isn't really playable on phones yet: keeping it from overheating took underclocking the device and an active cooling fan, and it still ran hot. Since most phones are passively cooled and can't be underclocked, 120 FPS has been shelved and that work went into the 60 FPS build instead.
 
-## What's New in v2.0
+## What's New in v2.0.1
+
+- **Water reflections need a Snapdragon 8 Elite.** Only 8 Elite-series chips (like the AYN Odin 3) hold 60 FPS with reflections on. An 8 Gen 2 (Red Magic 8 Pro) maxes out its GPU in ThornTail Hollow at any quality or resolution, because reflections redraw the level's geometry a second time. Devices below an 8 Elite get a "Needs a Snapdragon 8 Elite" popup with a Turn On Anyway option, and reflections start off there (turned off once for anyone updating). Detection: `LauncherActivity.reflTier()` (Adreno 8xx = full speed), passed to the game as `FOXHOLLOW_REFL_TIER`.
+
+## v2.0
 
 ### PDA Menu
 - **Rebuilt menu** with free D-Pad/stick movement, `A` to edit (On/Off rows use left/right, multi-choice settings open a dropdown) and `B` to go back.

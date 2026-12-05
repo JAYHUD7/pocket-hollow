@@ -25,13 +25,14 @@ public class FoxhollowActivity extends BorealisActivity { public static native l
     return m.contains("odin") || m.contains("ayn") || m.contains("retroid") || m.contains("ayaneo") || m.contains("redmagic")
         || m.contains("red magic") || m.contains("nubia nx") || m.contains("rog phone") || m.contains("asus_ai") || m.contains("anbernic");
   }
-  /** Reflections redraw the whole scene: on anything below 8 Gen 1-class (tier 2) or without a fan they cost FPS and heat. */
-  static boolean reflectionsHeavy(int gpuTier) { return gpuTier < 2 || !hasActiveCooling(); }
-  static final String REFL_WARN_TITLE = "Reflections are demanding";
-  static String reflWarnText(int gpuTier) {
-    return (gpuTier < 2 ? "This device's GPU is below the level reflections are built for." : "This device has no cooling fan.")
-        + " Reflections draw the whole scene a second time, so expect lower FPS, more heat and faster battery drain."
-        + " On a Snapdragon 855 they cost about 20 FPS.";
+  /** Reflection tier: GPU tier (0-2), 3 = Snapdragon 8 Elite-class (Adreno 8xx). Reflections redraw the whole scene; only
+   *  8 Elite-class with a fan holds 60 (8 Gen 2 Red Magic 8 Pro drops below 60 in ThornTail Hollow). */
+  static boolean reflectionsHeavy(int reflTier) { return reflTier < 3 || !hasActiveCooling(); }
+  static String reflWarnTitle(int reflTier) { return reflTier >= 3 ? "Reflections are demanding" : "Needs a Snapdragon 8 Elite"; }
+  static String reflWarnText(int reflTier) {
+    if (reflTier >= 3) return "This device has no cooling fan. Reflections draw the whole scene a second time, so expect lower FPS, more heat and faster battery drain.";
+    return "Reflections only run well on Snapdragon 8 Elite-series chips. On this device they can't hold 60 FPS, even at lower quality or resolution,"
+        + " and they add heat and battery drain. You can still turn them on to try them.";
   }
   static double reflStrength(int which, int idx) { idx = Math.max(0, Math.min(REFL_STR_VALS.length - 1, idx)); return idx == 0 ? REFL_STR_DEFAULTS[which] : REFL_STR_VALS[idx]; }
   /** Sets one option in pocket-hollow/mod_config.json (read live by the mod loader every ~0.5 s). */
@@ -469,13 +470,13 @@ public class FoxhollowActivity extends BorealisActivity { public static native l
     final File modDir = amUserDir != null ? new File(amUserDir) : null;
     if (!getPackageName().endsWith(".remaster"))
       gfxRow(list, d, "HD Textures", off, new int[]{p.getBoolean("t0", false) ? 1 : 0}, v -> { p.edit().putBoolean("t0", v == 1).apply(); try { nativeSetHdTextures(v); } catch (Throwable ignored) {} }, false);
-    final int gpuTier = getIntent() != null ? getIntent().getIntExtra("FOXHOLLOW_GPU_TIER", 0) : 0;
+    final int gpuTier = getIntent() != null ? getIntent().getIntExtra("FOXHOLLOW_REFL_TIER", 0) : 0;
     final boolean reflHeavy = reflectionsHeavy(gpuTier);
     final int[] reflCur = {p.getBoolean("t1", false) ? 1 : 0}; final TextView[] reflTv = {null};
     reflTv[0] = gfxRow(list, d, "Water Reflections", off, reflCur, v -> {
       p.edit().putBoolean("t1", v == 1).apply(); writeModConfig(modDir, REFL_MOD, "enabled", v == 1);
       if (v == 1 && reflHeavy) list.postDelayed(() -> {  // after the A key-up, or it lands on the dialog's button
-        pdaConfirm(this, list, REFL_WARN_TITLE, reflWarnText(gpuTier), "Turn On Anyway", "Cancel", null,
+        pdaConfirm(this, list, reflWarnTitle(gpuTier), reflWarnText(gpuTier), "Turn On Anyway", "Cancel", null,
           () -> { reflCur[0] = 0; if (reflTv[0] != null) reflTv[0].setText("Off"); p.edit().putBoolean("t1", false).apply(); writeModConfig(modDir, REFL_MOD, "enabled", false); });
       }, 400);
     }, false);
@@ -484,7 +485,7 @@ public class FoxhollowActivity extends BorealisActivity { public static native l
     for (int w = 0; w < 3; w++) { final int which = w;
       gfxRow(list, d, strLabels[w], REFL_STR_NAMES, new int[]{Math.max(0, Math.min(REFL_STR_NAMES.length - 1, p.getInt(REFL_STR_PREFS[w], 0)))}, v -> { p.edit().putInt(REFL_STR_PREFS[which], v).apply(); writeModConfig(modDir, REFL_MOD, REFL_STR_KEYS[which], reflStrength(which, v)); }, false); }
     if (reflHeavy) {
-      TextView rw = new TextView(this); rw.setText("\u26A0 REFLECTIONS ARE HEAVY ON THIS DEVICE: LOWER FPS, MORE HEAT" + (gpuTier >= 2 ? " (NO FAN)" : ""));
+      TextView rw = new TextView(this); rw.setText(gpuTier >= 3 ? "\u26A0 REFLECTIONS ARE HEAVY ON THIS DEVICE: LOWER FPS, MORE HEAT (NO FAN)" : "\u26A0 REFLECTIONS NEED A SNAPDRAGON 8 ELITE-SERIES CHIP: CAN'T HOLD 60 FPS HERE");
       rw.setTextColor(0xFFF59E0B); rw.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); rw.setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f);
       rw.setPadding(Math.round(4f*d), Math.round(2f*d), 0, Math.round(6f*d)); list.addView(rw);
     }

@@ -7,10 +7,51 @@ import android.view.*; import android.widget.*; import java.io.*; import dev.enc
 public class FoxhollowActivity extends BorealisActivity { public static native long nativeGetFrameStats();
     static native void nativeSetKrystalSwap(int v);
     static native void nativeSetMoonHeld(int v);
+    static native void nativeSetRenderScale(float scale);
+    static native void nativeSetHeatGuard(int on);
+    static native void nativeSetUpscaler(int on);
+    static native void nativeSetAniso(int level); static native void nativeSetScreenStyle(int style); static native void nativeQuickRequest(int what); static native int nativeQuickResult(); static native long nativeQuickSaveTime(); static native void nativeSetRumble(int pct);
+  static native void nativeSetHdTextures(int on); static native int nativeUnlockAllState(); static native int nativeUnlockAllMark();
+  static final String REFL_MOD = "dev.foxhollow.reflections";
+  static final String[] REFL_Q_IDS = {"low", "medium", "high"}, REFL_Q_NAMES = {"Low", "Medium", "High"};
+  // Strength sliders from the PC settings panel, as steps. "Default" = the mod's own value.
+  static final String[] REFL_STR_NAMES = {"Recommended", "Off", "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%"};
+  static final double[] REFL_STR_VALS = {-1, 0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0};
+  static final String[] REFL_STR_KEYS = {"floorStrength", "waterStrength", "iceStrength"}, REFL_STR_PREFS = {"refl_floor", "refl_water", "refl_ice"};
+  static final double[] REFL_STR_DEFAULTS = {0.6, 0.8, 0.9};  // tuned on device: floor keeps its texture, water/ice read as mirrors
+  /** Fan-cooled handhelds/gaming phones (Android has no API for this, so by model). */
+  static boolean hasActiveCooling() {
+    String m = (Build.MANUFACTURER + " " + Build.BRAND + " " + Build.MODEL).toLowerCase();
+    return m.contains("odin") || m.contains("ayn") || m.contains("retroid") || m.contains("ayaneo") || m.contains("redmagic")
+        || m.contains("red magic") || m.contains("nubia nx") || m.contains("rog phone") || m.contains("asus_ai") || m.contains("anbernic");
+  }
+  /** Reflections redraw the whole scene: on anything below 8 Gen 1-class (tier 2) or without a fan they cost FPS and heat. */
+  static boolean reflectionsHeavy(int gpuTier) { return gpuTier < 2 || !hasActiveCooling(); }
+  static final String REFL_WARN_TITLE = "Reflections are demanding";
+  static String reflWarnText(int gpuTier) {
+    return (gpuTier < 2 ? "This device's GPU is below the level reflections are built for." : "This device has no cooling fan.")
+        + " Reflections draw the whole scene a second time, so expect lower FPS, more heat and faster battery drain."
+        + " On a Snapdragon 855 they cost about 20 FPS.";
+  }
+  static double reflStrength(int which, int idx) { idx = Math.max(0, Math.min(REFL_STR_VALS.length - 1, idx)); return idx == 0 ? REFL_STR_DEFAULTS[which] : REFL_STR_VALS[idx]; }
+  /** Sets one option in pocket-hollow/mod_config.json (read live by the mod loader every ~0.5 s). */
+  static synchronized void writeModConfig(File dir, String mod, String key, Object val) {
+    if (dir == null) return;
+    try {
+      File f = new File(dir, "mod_config.json"); org.json.JSONObject root = new org.json.JSONObject();
+      if (f.isFile()) { try (FileInputStream in = new FileInputStream(f)) { byte[] b = new byte[(int) f.length()]; int o = 0, r; while (o < b.length && (r = in.read(b, o, b.length - o)) > 0) o += r; root = new org.json.JSONObject(new String(b, 0, o, "UTF-8")); } catch (Throwable bad) { root = new org.json.JSONObject(); } }
+      org.json.JSONObject m = root.optJSONObject(mod); if (m == null) { m = new org.json.JSONObject(); root.put(mod, m); }
+      m.put(key, val);
+      File tmp = new File(dir, "mod_config.json.tmp");
+      try (FileOutputStream out = new FileOutputStream(tmp)) { out.write(root.toString(2).getBytes("UTF-8")); }
+      if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f); }
+    } catch (Throwable ignored) {}
+  }
+  static final String[] RUMBLE_NAMES = {"Off", "Low", "Medium", "Full"}; static final int[] RUMBLE_PCT = {0, 35, 65, 100}; static native void nativeSetGyro(int on, float yawDeg, float pitchDeg, float fullDeg);
     int lastNativeFrames = -1; long lastStatNs = 0;
   TextView hudView; Handler hudHandler; Choreographer.FrameCallback frameCb;
   long lastFrameNs = 0, secStartNs = 0; int frameCnt = 0, totalFrames = 0; boolean bootCleared = false; float curFps = 0f, curMs = 0f; volatile long cachedKhz = 0; volatile float cachedTemp = 0f; volatile String cachedBat = null; volatile long cachedRamKb = 0L;
-  boolean sFps, sFt, sTemp, sBat, sRam, sCpu, isNarrow, touchEnabled, touchHaptics, touchHybrid; float touchScale = 1.0f; int hudPos = 0, hudSize = 1; GcTouchView touchView; LinearLayout touchBar; TextView touchPill, alphaPill, editPill, resetPill, aeBtn, cam360Btn, moonBtn; int moonMask = 0; boolean amethystMod = false, l3Down = false, r3Down = false; long lastR3ToggleMs = 0L; boolean r3SwallowUp = false; int prevCamModeBeforeR3 = 0; String amUserDir = null; int[] amVals = (int[]) java.lang.reflect.Array.newInstance(int.class, 40); public static native void nativeSetTouchPad(long p); public static native void nativeSetPhysPad(int m, int en); int physMask = 0; boolean physCustom = false; final int[] kcMap = new int[]{96,97,99,100,102,103,105,108,19,20,21,22}; final int[] gcBits = new int[]{0x0100,0x0200,0x0400,0x0800,0x0040,0x0020,0x0010,0x1000,0x0008,0x0004,0x0001,0x0002};
+  float autoScale = 2.0f; volatile int cachedGpuBusy = -1, cachedGpuMhz = -1; boolean sGpu; boolean sBatLeft; volatile String cachedBatLeft = null; boolean sFps, sFt, sTemp, sBat, sRam, sCpu, isNarrow, touchEnabled, touchHaptics, touchHybrid; float touchScale = 1.0f; int hudPos = 0, hudSize = 1; GcTouchView touchView; LinearLayout touchBar; TextView touchPill, alphaPill, editPill, resetPill, aeBtn, cam360Btn, moonBtn; int moonMask = 0; boolean amethystMod = false, l3Down = false, r3Down = false; long lastR3ToggleMs = 0L; boolean r3SwallowUp = false; int prevCamModeBeforeR3 = 0; String amUserDir = null; int[] amVals = (int[]) java.lang.reflect.Array.newInstance(int.class, 40); public static native void nativeSetTouchPad(long p); public static native void nativeSetPhysPad(int m, int en); int physMask = 0; boolean physCustom = false; final int[] kcMap = new int[]{96,97,99,100,102,103,105,108,19,20,21,22}; final int[] gcBits = new int[]{0x0100,0x0200,0x0400,0x0800,0x0040,0x0020,0x0010,0x1000,0x0008,0x0004,0x0001,0x0002};
 
     void applyGameEdgeToEdge20x9() {
     try {
@@ -30,28 +71,40 @@ public class FoxhollowActivity extends BorealisActivity { public static native l
       }
     } catch (Throwable ignored) {}
   }
-  @Override protected void onResume() { super.onResume(); applyGameEdgeToEdge20x9(); }
+  // Power: the game always runs at 60 FPS, so keep the panel in its 60 Hz mode (same resolution) instead of
+  // letting it bounce up to 90/120 Hz. Phones without a 60 Hz mode get their lowest rate >= 59 Hz.
+  void pinDisplayTo60Hz() {
+    try {
+      Display d = getWindowManager().getDefaultDisplay(); Display.Mode cur = d.getMode(); Display.Mode best = null;
+      for (Display.Mode m : d.getSupportedModes()) {
+        if (m.getPhysicalWidth() != cur.getPhysicalWidth() || m.getPhysicalHeight() != cur.getPhysicalHeight() || m.getRefreshRate() < 59f) continue;
+        if (best == null || Math.abs(m.getRefreshRate() - 60f) < Math.abs(best.getRefreshRate() - 60f)) best = m;
+      }
+      if (best != null) { WindowManager.LayoutParams lp = getWindow().getAttributes(); lp.preferredDisplayModeId = best.getModeId(); getWindow().setAttributes(lp); }
+    } catch (Throwable ignored) {}
+  }
+  @Override protected void onResume() { super.onResume(); applyGameEdgeToEdge20x9(); loadGyroPrefs(); applyGyro(); try { nativeSetRumble(RUMBLE_PCT[Math.max(0, Math.min(3, gfxPrefs().getInt("rumble_lvl", 3)))]); } catch (Throwable ignored) {} }
   @Override protected void onCreate(Bundle savedInstanceState) {
     Intent i = getIntent();
     if (i != null) {
-      String[] keys = {"FOXHOLLOW_USER_DIR","FOXHOLLOW_CACHE_DIR","FOXHOLLOW_DISC","FOXHOLLOW_MEMORY_CARD","FOXHOLLOW_AUTOSAVE","FOXHOLLOW_REFLECTIONS","FOXHOLLOW_HD_TEXTURES","FOXHOLLOW_HOLD_A","FOXHOLLOW_BTN_REMAP","FOXHOLLOW_RENDER_SCALE","FOXHOLLOW_SCREEN_STYLE","FOXHOLLOW_FRAME_LIMIT","FOXHOLLOW_VSYNC","FOXHOLLOW_ANISO","FOXHOLLOW_RENDERER","FOXHOLLOW_LANGUAGE","FOXHOLLOW_DEBUG"};
+      String[] keys = {"FOXHOLLOW_USER_DIR","FOXHOLLOW_CACHE_DIR","FOXHOLLOW_DISC","FOXHOLLOW_MEMORY_CARD","FOXHOLLOW_AUTOSAVE","FOXHOLLOW_REFLECTIONS","FOXHOLLOW_HD_TEXTURES","FOXHOLLOW_HOLD_A","FOXHOLLOW_BTN_REMAP","FOXHOLLOW_RENDER_SCALE","FOXHOLLOW_SCREEN_STYLE","FOXHOLLOW_FRAME_LIMIT","FOXHOLLOW_VSYNC","FOXHOLLOW_ANISO","FOXHOLLOW_RENDERER","FOXHOLLOW_LANGUAGE","FOXHOLLOW_DEBUG","FOXHOLLOW_HEAT_GUARD","FOXHOLLOW_UPSCALER"};
       for (String k : keys) { String v = i.getStringExtra(k); if (v != null && !v.isEmpty()) try { Os.setenv(k, v, true); } catch (Throwable ignored) {} } try { boolean rm = getPackageName().endsWith(".remaster"); Os.setenv("FOXHOLLOW_REMASTER", rm ? "1" : "0", true); if (rm) { Os.setenv("FOXHOLLOW_TEXLOG", "1", true); Os.setenv("FOXHOLLOW_TEXTURE_DUMPS", "1", true); } } catch (Throwable ignored) {}
       try { Os.setenv("FOXHOLLOW_SHOW_FPS", "0", true); Os.setenv("FOXHOLLOW_SHOW_TEMP", "0", true); } catch (Throwable ignored) {}
       String r = i.getStringExtra("FOXHOLLOW_RENDERER"); if (r != null && !r.isEmpty()) try { Os.setenv("FOXHOLLOW_BACKEND", r, true); } catch (Throwable ignored) {}
       String icd = i.getStringExtra("CUSTOM_VK_ICD"); if (icd != null && !icd.isEmpty()) try { Os.setenv("VK_ICD_FILENAMES", icd, true); Os.setenv("VK_DRIVER_FILES", icd, true); } catch (Throwable ignored) {}
       sFps = "1".equals(i.getStringExtra("FOXHOLLOW_SHOW_FPS")); sFt = "1".equals(i.getStringExtra("FOXHOLLOW_SHOW_FRAMETIME"));
-      sTemp = "1".equals(i.getStringExtra("FOXHOLLOW_SHOW_TEMP")); sBat = "1".equals(i.getStringExtra("FOXHOLLOW_SHOW_BATTERY"));
-      sRam = "1".equals(i.getStringExtra("FOXHOLLOW_SHOW_RAM")); sCpu = "1".equals(i.getStringExtra("FOXHOLLOW_SHOW_CPU_FREQ")); amUserDir = i.getStringExtra("FOXHOLLOW_USER_DIR"); amethystMod = "1".equals(i.getStringExtra("FOXHOLLOW_AMETHYST_MOD")); if (amethystMod) { SharedPreferences ap = getSharedPreferences("foxhollow_pocket_prefs_v11", MODE_PRIVATE); for (int k = 0; k < 40; k++) { int av = ap.getInt("am_" + k, k == 2 ? 1 : 0); if (k == 2 && (av < 0 || av > 1)) av = 1; java.lang.reflect.Array.setInt(amVals, k, av); } java.lang.reflect.Array.setInt(amVals, 1, 0); ap.edit().putInt("am_1", 0).apply(); lastR3ToggleMs = 0L; writeAmethystCfg(); try { nativeSetKrystalSwap(java.lang.reflect.Array.getInt(amVals, 12)); } catch (Throwable ignored) {} }
+      sTemp = "1".equals(i.getStringExtra("FOXHOLLOW_SHOW_TEMP")); sBat = "1".equals(i.getStringExtra("FOXHOLLOW_SHOW_BATTERY")); sBatLeft = getSharedPreferences("foxhollow_pocket_prefs_v11", MODE_PRIVATE).getBoolean("show_batleft", false);
+      sRam = "1".equals(i.getStringExtra("FOXHOLLOW_SHOW_RAM")); sCpu = "1".equals(i.getStringExtra("FOXHOLLOW_SHOW_CPU_FREQ")); sGpu = "1".equals(i.getStringExtra("FOXHOLLOW_SHOW_GPU")); try { autoScale = Float.parseFloat(i.getStringExtra("FOXHOLLOW_AUTO_SCALE")); } catch (Throwable ignored) {} amUserDir = i.getStringExtra("FOXHOLLOW_USER_DIR"); amethystMod = "1".equals(i.getStringExtra("FOXHOLLOW_AMETHYST_MOD")); if (amethystMod) { SharedPreferences ap = getSharedPreferences("foxhollow_pocket_prefs_v11", MODE_PRIVATE); for (int k = 0; k < 40; k++) { int av = ap.getInt("am_" + k, k == 2 ? 1 : 0); if (k == 2 && (av < 0 || av > 1)) av = 1; java.lang.reflect.Array.setInt(amVals, k, av); } java.lang.reflect.Array.setInt(amVals, 1, 0); ap.edit().putInt("am_1", 0).apply(); lastR3ToggleMs = 0L; writeAmethystCfg(); try { nativeSetKrystalSwap(java.lang.reflect.Array.getInt(amVals, 12)); } catch (Throwable ignored) {} }
       try { hudPos = Integer.parseInt(i.getStringExtra("FOXHOLLOW_STAT_POS")); } catch (Throwable ignored) {}
       try { hudSize = Integer.parseInt(i.getStringExtra("FOXHOLLOW_STAT_SIZE")); } catch (Throwable ignored) {}
     }
     isNarrow = i != null && "narrow".equals(i.getStringExtra("FOXHOLLOW_SCREEN_STYLE")); touchEnabled = i != null && "1".equals(i.getStringExtra("FOXHOLLOW_TOUCH_CONTROLS")); touchHybrid = i != null && "1".equals(i.getStringExtra("FOXHOLLOW_TOUCH_HYBRID")); SharedPreferences cp = getSharedPreferences("foxhollow_pocket_prefs_v11", MODE_PRIVATE); physCustom = cp.getBoolean("kc_custom", false); for(int k=0;k<12;k++) java.lang.reflect.Array.setInt(kcMap,k,cp.getInt("kc_"+k,java.lang.reflect.Array.getInt(kcMap,k))); touchHaptics = i == null || !"0".equals(i.getStringExtra("FOXHOLLOW_TOUCH_HAPTICS")); try { String sc = i != null ? i.getStringExtra("FOXHOLLOW_TOUCH_SCALE") : null; if (sc != null) touchScale = Float.parseFloat(sc); } catch (Throwable ignored) {}
-    try { Os.setenv("FOXHOLLOW_FRAME_LIMIT", "60", true); } catch (Throwable ignored) {} super.onCreate(savedInstanceState); try { startAchievementPoll(); } catch (Throwable ignored) {} if (amethystMod) { try { nativeSetKrystalSwap(java.lang.reflect.Array.getInt(amVals, 12) != 0 ? 1 : 0); } catch (Throwable ignored) {} } applyGameEdgeToEdge20x9(); try { getWindow().getDecorView().requestUnbufferedDispatch(InputDevice.SOURCE_ANY); } catch (Throwable ignored) {} if (Build.VERSION.SDK_INT >= 24) { try { getWindow().setSustainedPerformanceMode(true); } catch (Throwable ignored) {} }
-    if (isNarrow) {
+    try { Os.setenv("FOXHOLLOW_FRAME_LIMIT", "60", true); } catch (Throwable ignored) {} super.onCreate(savedInstanceState); pinDisplayTo60Hz(); try { startAchievementPoll(); } catch (Throwable ignored) {} if (amethystMod) { try { nativeSetKrystalSwap(java.lang.reflect.Array.getInt(amVals, 12) != 0 ? 1 : 0); } catch (Throwable ignored) {} } applyGameEdgeToEdge20x9(); try { getWindow().getDecorView().requestUnbufferedDispatch(InputDevice.SOURCE_ANY); } catch (Throwable ignored) {} if (Build.VERSION.SDK_INT >= 24) { try { getWindow().setSustainedPerformanceMode(true); } catch (Throwable ignored) {} }
+    {  // 4:3 shrinks the game surface; the listener stays on so the aspect can be changed live from the menu
       getWindow().getDecorView().setBackgroundColor(0xFF000000);
-      View dv = getWindow().getDecorView(); dv.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or2, ob) -> applyNarrowSurface(dv)); dv.post(() -> applyNarrowSurface(dv));
+      View dv = getWindow().getDecorView(); dv.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or2, ob) -> applyNarrowSurface(dv)); if (isNarrow) dv.post(() -> applyNarrowSurface(dv));
     }
-    getWindow().getDecorView().post(() -> { try { startBootGuardWatchdog(); } catch (Throwable ignored) {} }); if (sFps || sFt || sTemp || sBat || sRam || sCpu) getWindow().getDecorView().post(() -> { try { setupHudOverlay(); } catch (Throwable ignored) {} }); getWindow().getDecorView().post(() -> { try { setupTouchOverlay(); } catch (Throwable ignored) {} }); if (amethystMod) getWindow().getDecorView().post(() -> { try { setupAmethystButton(); } catch (Throwable ignored) {} });
+    getWindow().getDecorView().post(() -> { try { startBootGuardWatchdog(); } catch (Throwable ignored) {} }); if (sFps || sFt || sTemp || sBat || sBatLeft || sRam || sCpu || sGpu) getWindow().getDecorView().post(() -> { try { setupHudOverlay(); } catch (Throwable ignored) {} }); getWindow().getDecorView().post(() -> { try { setupTouchOverlay(); } catch (Throwable ignored) {} }); getWindow().getDecorView().post(() -> { try { setupAmethystButton(); } catch (Throwable ignored) {} });
   }
   void startBootGuardWatchdog() {
     final Handler bgH = new Handler(Looper.getMainLooper());
@@ -68,6 +121,386 @@ public class FoxhollowActivity extends BorealisActivity { public static native l
       if (!isFinishing() && !bootCleared) bgH.postDelayed(this, 500);
     } }, 500);
   }
+  // GPU load/clock for the overlay. Adreno (kgsl) and Samsung (/sys/kernel/gpu) nodes; Mali phones
+  // that hide these just don't show the GPU segment.
+  static String readLine1(String path) { try (BufferedReader br = new BufferedReader(new FileReader(path))) { String l = br.readLine(); return l == null ? null : l.trim(); } catch (Throwable t) { return null; } }
+  static int leadingInt(String v) { if (v == null) return -1; int n = 0, k = 0; while (k < v.length() && Character.isDigit(v.charAt(k))) { n = n * 10 + (v.charAt(k) - '0'); k++; } return k == 0 ? -1 : n; }
+  void readGpuStats() {
+    int busy = leadingInt(readLine1("/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage"));
+    if (busy < 0) busy = leadingInt(readLine1("/sys/kernel/gpu/gpu_busy"));
+    if (busy < 0) busy = leadingInt(readLine1("/sys/class/misc/mali0/device/utilization"));
+    int mhz = leadingInt(readLine1("/sys/kernel/gpu/gpu_clock"));
+    if (mhz < 0) { int hz = leadingInt(readLine1("/sys/class/kgsl/kgsl-3d0/gpuclk")); if (hz > 0) mhz = hz / 1000000; }
+    if (mhz < 0) { int hz = leadingInt(readLine1("/sys/class/kgsl/kgsl-3d0/devfreq/cur_freq")); if (hz > 0) mhz = hz / 1000000; }
+    cachedGpuBusy = busy; cachedGpuMhz = mhz;
+  }
+
+  // ---- Live graphics settings (in-game menu GRAPHICS tab). Values are saved to the launcher's prefs so the
+  // launcher and the next launch match what was picked in game.
+  static final String[] GFX_SCALE_NAMES = {"Auto", "4.0x", "3.0x", "2.5x", "2.0x", "1.5x", "1.0x"};
+  static final float[] GFX_SCALES = {0f, 4.0f, 3.0f, 2.5f, 2.0f, 1.5f, 1.0f};
+  static final String[] GFX_FSR_NAMES = {"Off", "Ultra Quality", "Quality", "Balanced", "Performance"};
+  static final float[] GFX_FSR_RATIO = {1.0f, 1.3f, 1.5f, 1.7f, 2.0f};
+  static final String[] GFX_ANISO_NAMES = {"16x", "8x", "4x", "2x", "1x"};
+  static final int[] GFX_ANISO = {16, 8, 4, 2, 1};
+  // ---- Gyro aiming: integrate the gyroscope into yaw/pitch (screen space) and hand it to the game. ----
+  static final String[] GYRO_SENS_NAMES = {"Low", "Medium", "High", "Very High"}; static final float[] GYRO_FULL_DEG = {30f, 20f, 12f, 8f};
+  boolean gyroOn = false, gyroInvY = false, gyroInvX = false; int gyroSens = 1; float gyroYaw = 0f, gyroPitch = 0f; long gyroLastNs = 0;
+  android.hardware.SensorManager gyroSm; android.hardware.SensorEventListener gyroL;
+  int gyroFlags() { return 1 | (gyroInvX ? 2 : 0) | (gyroInvY ? 4 : 0); }
+  void loadGyroPrefs() { SharedPreferences p = gfxPrefs(); gyroOn = p.getBoolean("gyro_on", false); gyroInvY = p.getBoolean("gyro_inv_y", false); gyroInvX = p.getBoolean("gyro_inv_x", false); gyroSens = Math.max(0, Math.min(3, p.getInt("gyro_sens", 1))); }
+  void applyGyro() {
+    if (gyroSm == null) gyroSm = (android.hardware.SensorManager) getSystemService(SENSOR_SERVICE);
+    if (gyroL != null) { gyroSm.unregisterListener(gyroL); gyroL = null; }
+    try { nativeSetGyro(0, 0f, 0f, GYRO_FULL_DEG[gyroSens]); } catch (Throwable t) {}
+    if (!gyroOn || gyroSm == null) return;
+    android.hardware.Sensor g = gyroSm.getDefaultSensor(android.hardware.Sensor.TYPE_GYROSCOPE); if (g == null) return;
+    gyroLastNs = 0;
+    gyroL = new android.hardware.SensorEventListener() {
+      @Override public void onSensorChanged(android.hardware.SensorEvent ev) {
+        if (gyroLastNs == 0) { gyroLastNs = ev.timestamp; return; }
+        float dt = (ev.timestamp - gyroLastNs) * 1e-9f; gyroLastNs = ev.timestamp; if (dt <= 0f || dt > 0.1f) return;
+        float wx = ev.values[0], wy = ev.values[1], sx, sy;  // device axes -> screen axes for the current rotation
+        int rot = getWindowManager().getDefaultDisplay().getRotation();
+        if (rot == Surface.ROTATION_90) { sx = wy; sy = -wx; } else if (rot == Surface.ROTATION_270) { sx = -wy; sy = wx; } else if (rot == Surface.ROTATION_180) { sx = -wx; sy = -wy; } else { sx = wx; sy = wy; }
+        final float R2D = 57.29578f;
+        gyroYaw += -sy * dt * R2D;   // turn the phone right = aim right
+        gyroPitch += sx * dt * R2D;  // tilt the top edge back = aim up
+        try { nativeSetGyro(gyroFlags(), gyroYaw, gyroPitch, GYRO_FULL_DEG[gyroSens]); } catch (Throwable t) {}
+      }
+      @Override public void onAccuracyChanged(android.hardware.Sensor s2, int a) {}
+    };
+    gyroSm.registerListener(gyroL, g, android.hardware.SensorManager.SENSOR_DELAY_GAME);
+  }
+  @Override protected void onPause() { super.onPause(); if (gyroSm != null && gyroL != null) { gyroSm.unregisterListener(gyroL); gyroL = null; } }
+  SharedPreferences gfxPrefs() { return getSharedPreferences("foxhollow_pocket_prefs_v11", MODE_PRIVATE); }
+  void applyLiveScale() {
+    SharedPreferences p = gfxPrefs(); int si = Math.max(0, Math.min(6, p.getInt("o0", 0))); int fm = Math.max(0, Math.min(4, p.getInt("fsr_mode", 0)));
+    float base = si == 0 ? autoScale : java.lang.reflect.Array.getFloat(GFX_SCALES, si); float eff = base;
+    if (fm > 0) eff = Math.max(1.0f, Math.round(base / java.lang.reflect.Array.getFloat(GFX_FSR_RATIO, fm) * 100f) / 100f);
+    try { nativeSetUpscaler(fm > 0 ? (p.getInt("fsr_sharp", 0) == 1 ? 1 : 2) : 0); nativeSetRenderScale(eff); } catch (Throwable ignored) {}
+  }
+  // Re-apply overlay position/size to the live overlay.
+  void applyHudLayout() {
+    if (hudView == null) return; final float d = getResources().getDisplayMetrics().density;
+    hudView.setTextSize(TypedValue.COMPLEX_UNIT_SP, hudSize == 0 ? 9.5f : (hudSize == 2 ? 13f : 11f));
+    int grav = hudPos == 1 ? (Gravity.TOP | Gravity.END) : hudPos == 2 ? (Gravity.BOTTOM | Gravity.START) : hudPos == 3 ? (Gravity.BOTTOM | Gravity.END) : (Gravity.TOP | Gravity.START);
+    ViewGroup.LayoutParams cur = hudView.getLayoutParams(); if (cur instanceof FrameLayout.LayoutParams) { FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) cur; lp.gravity = grav; hudView.setLayoutParams(lp); }
+  }
+  void ensureHud() { if (hudView == null && (sFps || sFt || sTemp || sBat || sBatLeft || sRam || sCpu || sGpu)) { try { setupHudOverlay(); } catch (Throwable ignored) {} } }
+  // One row = label + value cycled with A / D-pad left-right (same look as the other PDA rows).
+  // PC-style dropdown for a menu row: every choice listed, current one highlighted and focused.
+  // D-pad/stick up/down moves, A picks, B (or Back / tapping outside) closes without changing anything.
+  void showChoiceDropdown(View anchor, String[] names, int curIdx, java.util.function.IntConsumer pick) {
+    final float d = getResources().getDisplayMetrics().density;
+    LinearLayout menu = new LinearLayout(this); menu.setOrientation(LinearLayout.VERTICAL); menu.setPadding(Math.round(5f*d), Math.round(5f*d), Math.round(5f*d), Math.round(5f*d));
+    GradientDrawable mbg = new GradientDrawable(); mbg.setColor(0xF2071526); mbg.setCornerRadius(5f*d); mbg.setStroke(Math.max(1, Math.round(1.6f*d)), 0xFF38BDF8); menu.setBackground(mbg);
+    ScrollView sv = new ScrollView(this); sv.addView(menu);
+    final android.widget.PopupWindow pop = new android.widget.PopupWindow(sv, -2, -2, true); pop.setElevation(14f*d); pop.setOutsideTouchable(true);
+    TextView focusMe = null;
+    for (int k = 0; k < names.length; k++) {
+      final int pickIdx = k; boolean sel = k == curIdx; TextView it = new TextView(this);
+      it.setText((sel ? "\u25CF  " : "     ") + names[k]); it.setTextColor(sel ? 0xFFFACC15 : 0xFFE0F2FE); it.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); it.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+      it.setPadding(Math.round(12f*d), Math.round(7f*d), Math.round(18f*d), Math.round(7f*d)); it.setFocusable(true); it.setFocusableInTouchMode(true); it.setClickable(true); it.setBackground(amRowBg(d));
+      it.setOnClickListener(v -> { pop.dismiss(); if (pickIdx != curIdx) pick.accept(pickIdx); });
+      it.setOnKeyListener((v, kc, ev) -> { if (ev.getAction() == KeyEvent.ACTION_DOWN && (kc == KeyEvent.KEYCODE_BUTTON_B || kc == KeyEvent.KEYCODE_BACK)) { pop.dismiss(); return true; } return kc == KeyEvent.KEYCODE_DPAD_LEFT || kc == KeyEvent.KEYCODE_DPAD_RIGHT; });
+      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.bottomMargin = Math.round(3f*d); menu.addView(it, lp); if (sel) focusMe = it;
+    }
+    final View first = focusMe != null ? focusMe : menu.getChildAt(0);
+    // Place it ourselves: under the row if it fits, otherwise above it, and always fully on screen.
+    View host = anchor.getRootView(); int scrH = host.getHeight() > 0 ? host.getHeight() : getResources().getDisplayMetrics().heightPixels; int scrW = host.getWidth() > 0 ? host.getWidth() : getResources().getDisplayMetrics().widthPixels;
+    int margin = Math.round(8f*d), gap = Math.round(2f*d), maxH = Math.round(scrH * 0.6f);
+    sv.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED); int popW = sv.getMeasuredWidth(), popH = Math.min(sv.getMeasuredHeight(), maxH); pop.setHeight(popH); pop.setWidth(popW);
+    int[] at = new int[2]; anchor.getLocationInWindow(at); int below = at[1] + anchor.getHeight() + gap, above = at[1] - gap - popH;
+    int y = below + popH <= scrH - margin ? below : (above >= margin ? above : Math.max(margin, scrH - margin - popH));
+    int x = Math.max(margin, Math.min(at[0] + anchor.getWidth() - popW, scrW - margin - popW));
+    pop.showAtLocation(host, Gravity.TOP | Gravity.START, x, y); first.post(() -> { first.requestFocus(); });
+  }
+
+  // PDA-styled confirm popup (same look as the dropdowns). B/Back = cancel.
+  static void pdaConfirm(android.app.Activity a, View anchor, String title, String msg, String okLabel, String cancelLabel, Runnable onOk, Runnable onCancel) {
+    final float d = a.getResources().getDisplayMetrics().density;
+    LinearLayout box = new LinearLayout(a); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(Math.round(16f*d), Math.round(12f*d), Math.round(16f*d), Math.round(12f*d));
+    GradientDrawable bg = new GradientDrawable(); bg.setColor(0xF2071526); bg.setCornerRadius(5f*d); bg.setStroke(Math.max(1, Math.round(1.6f*d)), 0xFF38BDF8); box.setBackground(bg);
+    TextView t = new TextView(a); t.setText("⚠  " + title.toUpperCase()); t.setTextColor(0xFFF59E0B); t.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f); t.setLetterSpacing(0.06f);
+    box.addView(t);
+    TextView m = new TextView(a); m.setText(msg); m.setTextColor(0xFFE0F2FE); m.setTypeface(Typeface.MONOSPACE); m.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f); m.setLineSpacing(3f*d, 1f);
+    m.setPadding(0, Math.round(8f*d), 0, Math.round(12f*d)); box.addView(m);
+    LinearLayout btns = new LinearLayout(a); btns.setOrientation(LinearLayout.HORIZONTAL); box.addView(btns, new LinearLayout.LayoutParams(-1, -2));
+    int scrW = a.getResources().getDisplayMetrics().widthPixels;
+    final android.widget.PopupWindow pop = new android.widget.PopupWindow(box, Math.min(Math.round(520f*d), scrW - Math.round(32f*d)), -2, true); pop.setElevation(14f*d);
+    final boolean[] done = {false};
+    pop.setOnDismissListener(() -> { if (!done[0]) { done[0] = true; if (onCancel != null) onCancel.run(); } });
+    TextView okB = null;
+    for (int k = 0; k < 2; k++) {
+      final boolean ok = k == 1; TextView b = new TextView(a); b.setText(ok ? okLabel : cancelLabel); b.setGravity(Gravity.CENTER);
+      b.setTextColor(ok ? 0xFFFACC15 : 0xFFE0F2FE); b.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+      b.setPadding(Math.round(12f*d), Math.round(8f*d), Math.round(12f*d), Math.round(8f*d)); b.setFocusable(true); b.setFocusableInTouchMode(true); b.setClickable(true); b.setBackground(amRowBg(d));
+      b.setOnClickListener(v -> { done[0] = true; pop.dismiss(); Runnable r = ok ? onOk : onCancel; if (r != null) r.run(); });
+      b.setOnKeyListener((v, kc, ev) -> { if (ev.getAction() == KeyEvent.ACTION_DOWN && (kc == KeyEvent.KEYCODE_BUTTON_B || kc == KeyEvent.KEYCODE_BACK)) { pop.dismiss(); return true; } return false; });
+      LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(0, -2, 1f); if (k == 1) bl.leftMargin = Math.round(8f*d); btns.addView(b, bl); if (ok) okB = b;
+    }
+    final View first = okB;
+    pop.showAtLocation(anchor.getRootView(), Gravity.CENTER, 0, 0); first.post(first::requestFocus);
+  }
+
+  // Section header inside a PDA tab.
+  void pdaSection(LinearLayout list, float d, String text) {
+    TextView h = new TextView(this); h.setText("▸ " + text); h.setTag("hdr"); h.setTextColor(0xFF38BDF8); h.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); h.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f); h.setLetterSpacing(0.08f);
+    h.setPadding(Math.round(2f*d), Math.round(list.getChildCount() > 1 ? 8f*d : 2f*d), 0, Math.round(4f*d)); list.addView(h);
+  }
+  // Re-flows a tab's rows into two columns so more fits on screen. Headers, notes and rows tagged "full" span the width.
+  void pdaGridify(LinearLayout list, float d) {
+    int n = list.getChildCount(); if (n == 0) return; View[] kids = new View[n]; for (int i = 0; i < n; i++) kids[i] = list.getChildAt(i);
+    View focused = list.findFocus(); list.removeAllViews(); LinearLayout pair = null; int gap = Math.round(6f*d);
+    for (View k : kids) {
+      boolean cell = (k instanceof LinearLayout) && k.isFocusable() && !"full".equals(k.getTag());
+      if (!cell) { pair = null; k.setLayoutParams(new LinearLayout.LayoutParams(-1, -2)); if ("full".equals(k.getTag())) { LinearLayout.LayoutParams fl = new LinearLayout.LayoutParams(-1, -2); fl.bottomMargin = Math.round(5f*d); k.setLayoutParams(fl); } list.addView(k); continue; }
+      if (pair == null || pair.getChildCount() == 2) { pair = new LinearLayout(this); pair.setOrientation(LinearLayout.HORIZONTAL); list.addView(pair, new LinearLayout.LayoutParams(-1, -2)); }
+      LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(0, -2, 1f); cl.bottomMargin = Math.round(5f*d); if (pair.getChildCount() == 1) cl.leftMargin = gap; else cl.rightMargin = 0;
+      pair.addView(k, cl);
+    }
+    if (pair != null && pair.getChildCount() == 1) { View spacer = new View(this); LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(0, 1, 1f); sl.leftMargin = gap; pair.addView(spacer, sl); }
+    if (focused != null) focused.requestFocus();
+  }
+  // Open: the panel grows out of the bottom centre of the screen (a loose take on the macOS restore) on one
+  // ease-out-expo curve, starting a little wider than tall so it stretches into place. The panel is drawn as a single
+  // cached GPU layer while it moves and nothing inside it animates, so every frame is just a cheap transform;
+  // only the dim behind it fades (never the whole window, which would force a full-screen offscreen pass).
+  static final android.view.animation.Interpolator PDA_OPEN = new android.view.animation.PathInterpolator(0.16f, 1f, 0.3f, 1f);
+  static final android.view.animation.Interpolator PDA_CLOSE = new android.view.animation.PathInterpolator(0.55f, 0f, 0.85f, 0.25f);
+  // Shows a dialog without ever bringing up the navigation bar / gesture handle: the window is drawn edge to edge,
+  // bars are hidden while it is still non-focusable, and only then does it take focus (focus is what makes Android
+  // reveal the bars).
+  void immersiveShow(android.app.Dialog dlg) {
+    Window w = dlg.getWindow(); if (w == null) { dlg.show(); return; }
+    w.setFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
+    w.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS | WindowManager.LayoutParams.FLAG_FULLSCREEN);
+    w.setNavigationBarColor(0); w.setStatusBarColor(0);
+    if (Build.VERSION.SDK_INT >= 28) { WindowManager.LayoutParams a = w.getAttributes(); a.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= 30 ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES; w.setAttributes(a); }
+    if (Build.VERSION.SDK_INT >= 30) w.setDecorFitsSystemWindows(false);
+    w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+    dlg.show();
+    if (Build.VERSION.SDK_INT >= 30) { android.view.WindowInsetsController c = w.getInsetsController(); if (c != null) { c.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE); c.hide(android.view.WindowInsets.Type.systemBars()); } }
+    w.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
+  }
+  static void pdaFadeDim(View root, int fromA, int toA, long delay, long dur) {
+    final android.graphics.drawable.Drawable bg = root.getBackground(); if (bg == null) return; bg.setAlpha(fromA);
+    android.animation.ValueAnimator va = android.animation.ValueAnimator.ofInt(fromA, toA); va.setStartDelay(delay); va.setDuration(dur);
+    va.setInterpolator(new android.view.animation.DecelerateInterpolator()); va.addUpdateListener(an -> bg.setAlpha((Integer) an.getAnimatedValue())); va.start();
+  }
+  // Where the small panel sits at the start/end: its centre just above the bottom edge of the screen.
+  static float pdaDockOffset(View root, View card, float startScaleY) {
+    float screenBottomFromCentre = root.getHeight() / 2f;                // card is centred in the full-screen root
+    return screenBottomFromCentre - card.getHeight() * startScaleY / 2f;  // small panel's bottom touches the screen bottom
+  }
+  static final float PDA_SX = 0.14f, PDA_SY = 0.07f;
+  // Rise: position glides up from the bottom middle on a soft ease-out while the size grows on a slightly faster
+  // ease-out, so it reads as "comes up from the bottom and opens" rather than "pops out of the centre".
+  static final android.view.animation.Interpolator PDA_RISE = new android.view.animation.PathInterpolator(0.22f, 0.75f, 0.3f, 1f);
+  static final android.view.animation.Interpolator PDA_GROW = new android.view.animation.PathInterpolator(0.3f, 0.6f, 0.2f, 1f);
+  static final android.view.animation.Interpolator PDA_SINK = new android.view.animation.PathInterpolator(0.5f, 0f, 0.9f, 0.4f);
+  void pdaPowerOn(View root, View card, View[] parts, int cardH, float d) {
+    card.setAlpha(0f); if (root.getBackground() != null) root.getBackground().setAlpha(0);
+    final boolean[] started = {false};
+    // Safety net: if the first frame hook never fires (seen on the first open after boot), show the menu anyway.
+    card.postDelayed(() -> { if (card.getTag() == null && card.getAlpha() < 1f && !started[0]) { card.setAlpha(1f); card.setScaleX(1f); card.setScaleY(1f); card.setTranslationY(0f); if (root.getBackground() != null) root.getBackground().setAlpha(255); } }, 700);
+    card.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
+      @Override public boolean onPreDraw() {
+        card.getViewTreeObserver().removeOnPreDrawListener(this);
+        if (started[0]) return true; started[0] = true;
+        card.setPivotX(card.getWidth() / 2f); card.setPivotY(card.getHeight() / 2f);
+        card.setScaleX(PDA_SX); card.setScaleY(PDA_SY); card.setTranslationY(pdaDockOffset(root, card, PDA_SY));
+        card.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        android.animation.ObjectAnimator rise = android.animation.ObjectAnimator.ofFloat(card, View.TRANSLATION_Y, card.getTranslationY(), 0f); rise.setInterpolator(PDA_RISE); rise.setDuration(480);
+        android.animation.ObjectAnimator gx = android.animation.ObjectAnimator.ofFloat(card, View.SCALE_X, PDA_SX, 1f); gx.setInterpolator(PDA_GROW); gx.setDuration(480);
+        android.animation.ObjectAnimator gy = android.animation.ObjectAnimator.ofFloat(card, View.SCALE_Y, PDA_SY, 1f); gy.setInterpolator(PDA_GROW); gy.setDuration(500);
+        android.animation.ObjectAnimator fa = android.animation.ObjectAnimator.ofFloat(card, View.ALPHA, 0f, 1f); fa.setInterpolator(new android.view.animation.LinearInterpolator()); fa.setDuration(120);
+        android.animation.AnimatorSet set = new android.animation.AnimatorSet(); set.playTogether(rise, gx, gy, fa);
+        set.addListener(new android.animation.AnimatorListenerAdapter() { @Override public void onAnimationEnd(android.animation.Animator an) { card.setLayerType(View.LAYER_TYPE_NONE, null); } });
+        set.start();
+        pdaFadeDim(root, 0, 255, 0, 360);
+        return true;
+      }
+    });
+  }
+  void pdaPowerOff(android.app.Dialog dlg, View root, View card, View[] parts) {
+    if (card.getTag() != null) return; card.setTag("closing");
+    card.animate().cancel(); card.setPivotX(card.getWidth() / 2f); card.setPivotY(card.getHeight() / 2f);
+    card.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+    android.animation.ObjectAnimator sink = android.animation.ObjectAnimator.ofFloat(card, View.TRANSLATION_Y, card.getTranslationY(), pdaDockOffset(root, card, PDA_SY)); sink.setInterpolator(PDA_SINK); sink.setDuration(300);
+    android.animation.ObjectAnimator sx = android.animation.ObjectAnimator.ofFloat(card, View.SCALE_X, card.getScaleX(), PDA_SX); sx.setInterpolator(PDA_SINK); sx.setDuration(290);
+    android.animation.ObjectAnimator sy = android.animation.ObjectAnimator.ofFloat(card, View.SCALE_Y, card.getScaleY(), PDA_SY); sy.setInterpolator(PDA_SINK); sy.setDuration(280);
+    android.animation.ObjectAnimator fa = android.animation.ObjectAnimator.ofFloat(card, View.ALPHA, card.getAlpha(), 0f); fa.setStartDelay(190); fa.setDuration(110);
+    android.animation.AnimatorSet set = new android.animation.AnimatorSet(); set.playTogether(sink, sx, sy, fa);
+    set.addListener(new android.animation.AnimatorListenerAdapter() { @Override public void onAnimationEnd(android.animation.Animator an) { try { dlg.dismiss(); } catch (Throwable ignored) {} } });
+    set.start();
+    pdaFadeDim(root, 255, 0, 40, 260);
+  }
+
+  final java.util.Set<View> pdaToggleRows = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+  // PDA controls: free D-pad/stick movement; A on an On/Off row enters edit mode (left/right change it, B/A leave),
+  // A on a multi-choice row opens its dropdown. Touch taps still flip On/Off rows directly.
+  final View[] pdaEditRow = {null}; final TextView[] pdaEditTv = {null};
+  static String pdaPlain(CharSequence t) { return t.toString().replace("\u25C2 ", "").replace(" \u25B8", ""); }
+  void pdaDecorate(TextView tv) { String t = pdaPlain(tv.getText()); tv.setText(tv == pdaEditTv[0] ? "\u25C2 " + t + " \u25B8" : t); }
+  void pdaEnterEdit(View row, TextView tv) { pdaExitEdit(); pdaEditRow[0] = row; pdaEditTv[0] = tv; row.setActivated(true); pdaDecorate(tv); }
+  void pdaExitEdit() { View r = pdaEditRow[0]; TextView t = pdaEditTv[0]; pdaEditRow[0] = null; pdaEditTv[0] = null; if (r != null) r.setActivated(false); if (t != null) pdaDecorate(t); }
+  // Amethyst rows: 2 choices show the plain value, more show "value ▾".
+  void amFix(TextView tv, String[] c) {
+    String t = pdaPlain(tv.getText());
+    tv.setText(c != null && c.length > 2 ? t + " \u25BE" : t); if (tv == pdaEditTv[0]) pdaDecorate(tv);
+  }
+  TextView gfxRow(LinearLayout list, float d, String label, final String[] names, final int[] cur, final java.util.function.IntConsumer onSet, boolean first) {
+    LinearLayout row = new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(Gravity.CENTER_VERTICAL); row.setFocusable(true); row.setFocusableInTouchMode(true); row.setClickable(true); row.setBackground(amRowBg(d));
+    row.setPadding(Math.round(12f*d), Math.round(7f*d), Math.round(12f*d), Math.round(7f*d)); LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2); rlp.bottomMargin = Math.round(5f*d);
+    TextView lk = new TextView(this); lk.setText(label); lk.setTextColor(0xFFE0F2FE); lk.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); lk.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f); lk.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
+    final TextView tv = new TextView(this); tv.setTextColor(0xFFFACC15); tv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+    final boolean dropdown = names.length > 2; if (!dropdown) pdaToggleRows.add(row);
+    final Runnable show = () -> tv.setText(dropdown ? names[cur[0]] + " ▾" : names[cur[0]]); show.run();
+    final java.util.function.IntConsumer step = delta -> { int n = names.length; cur[0] = (cur[0] + delta + n) % n; show.run(); if (tv == pdaEditTv[0]) pdaDecorate(tv); onSet.accept(cur[0]); };
+    if (dropdown) row.setOnClickListener(v -> showChoiceDropdown(tv, names, cur[0], j2 -> step.accept(j2 - cur[0])));
+    else row.setOnClickListener(v -> { if (v.isInTouchMode()) step.accept(1); else if (pdaEditRow[0] == v) pdaExitEdit(); else pdaEnterEdit(v, tv); });
+    row.setOnKeyListener((v, kc, ev) -> { if (kc == KeyEvent.KEYCODE_DPAD_LEFT || kc == KeyEvent.KEYCODE_DPAD_RIGHT) { if (!dropdown && ev.getAction() == KeyEvent.ACTION_DOWN) step.accept(kc == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1); return true; } return false; });
+    row.addView(lk); row.addView(tv); list.addView(row, rlp); if (first) row.post(row::requestFocus);
+    return tv;
+  }
+  // A PDA row that runs an action on A / tap (no choices). Returns the value text so it can show status.
+  TextView pdaActionRow(LinearLayout list, float d, String label, String value, boolean first, Runnable onA) {
+    LinearLayout row = new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(Gravity.CENTER_VERTICAL); row.setFocusable(true); row.setFocusableInTouchMode(true); row.setClickable(true); row.setBackground(amRowBg(d)); row.setTag("full");
+    row.setPadding(Math.round(12f*d), Math.round(11f*d), Math.round(12f*d), Math.round(11f*d)); LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2); rlp.bottomMargin = Math.round(6f*d);
+    TextView lk = new TextView(this); lk.setText(label); lk.setTextColor(0xFFE0F2FE); lk.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); lk.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f); lk.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
+    TextView tv = new TextView(this); tv.setText(value); tv.setTextColor(0xFFFACC15); tv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+    row.setOnClickListener(v -> onA.run()); row.addView(lk); row.addView(tv); list.addView(row, rlp); if (first) row.post(row::requestFocus);
+    return tv;
+  }
+  static String qsWhen(long t) {
+    if (t <= 0) return "EMPTY";
+    long ago = System.currentTimeMillis() / 1000L - t;
+    String clock = new java.text.SimpleDateFormat("h:mm a", java.util.Locale.US).format(new java.util.Date(t * 1000L));
+    if (ago < 60) return "SAVED JUST NOW";
+    if (ago < 3600) return "SAVED " + (ago / 60) + " MIN AGO  (" + clock + ")";
+    if (ago < 86400) return "SAVED " + clock;
+    return "SAVED " + new java.text.SimpleDateFormat("MMM d, h:mm a", java.util.Locale.US).format(new java.util.Date(t * 1000L));
+  }
+  // Waits (on the UI thread, without blocking) for the game thread to finish a quick save/load request.
+  void qsAwait(long deadline, java.util.function.IntConsumer done) {
+    int r; try { r = nativeQuickResult(); } catch (Throwable t) { r = -2; }
+    if (r != 0 || android.os.SystemClock.uptimeMillis() > deadline) { done.accept(r); return; }
+    final int[] dummy = {0}; getWindow().getDecorView().postDelayed(() -> qsAwait(deadline, done), 30);
+  }
+  void buildQuickSaveRows(LinearLayout list, float d, Runnable closeMenu) {
+    long t; try { t = nativeQuickSaveTime(); } catch (Throwable e) { t = -1; }
+    pdaSection(list, d, "QUICK SAVE  ·  SAVE ANYWHERE, LOAD BACK INSTANTLY  ·  YOUR MEMORY CARD SAVE IS NOT TOUCHED");
+    if (t < 0) {
+      TextView n = new TextView(this); n.setText("Load a save file first — quick saves belong to the save file you're playing."); n.setTextColor(0xFF94A3B8); n.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); n.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f); n.setPadding(Math.round(4f*d), Math.round(8f*d), 0, 0); list.addView(n);
+      return;
+    }
+    final TextView[] loadTv = {null}; final long[] armedUntil = {0L};
+    final TextView[] saveTv = {null};
+    saveTv[0] = pdaActionRow(list, d, "◉  Quick Save", "A = SAVE HERE", true, () -> {
+      saveTv[0].setText("SAVING…"); saveTv[0].setTextColor(0xFF7DD3FC);
+      try { nativeQuickRequest(1); } catch (Throwable e) {}
+      qsAwait(android.os.SystemClock.uptimeMillis() + 1500, r -> {
+        if (r == 1) { saveTv[0].setText("✓ SAVED"); saveTv[0].setTextColor(0xFF4ADE80); long nt; try { nt = nativeQuickSaveTime(); } catch (Throwable e) { nt = 0; } loadTv[0].setText(qsWhen(nt)); }
+        else if (r == -1) { saveTv[0].setText("CAN'T SAVE HERE — STAND ON SOLID GROUND"); saveTv[0].setTextColor(0xFFF87171); }
+        else { saveTv[0].setText("SAVE FAILED"); saveTv[0].setTextColor(0xFFF87171); }
+        saveTv[0].postDelayed(() -> { saveTv[0].setText("A = SAVE HERE"); saveTv[0].setTextColor(0xFFFACC15); }, 2500);
+      });
+    });
+    loadTv[0] = pdaActionRow(list, d, "↺  Quick Load", qsWhen(t), false, () -> {
+      long now = android.os.SystemClock.uptimeMillis();
+      long have; try { have = nativeQuickSaveTime(); } catch (Throwable e) { have = 0; }
+      if (have <= 0) { loadTv[0].setText("NOTHING SAVED YET"); loadTv[0].setTextColor(0xFFF87171); loadTv[0].postDelayed(() -> { loadTv[0].setText(qsWhen(0)); loadTv[0].setTextColor(0xFFFACC15); }, 2000); return; }
+      if (now > armedUntil[0]) {  // first press arms, second press within 3 s loads
+        armedUntil[0] = now + 3000; loadTv[0].setText("PRESS A AGAIN TO LOAD — UNSAVED PROGRESS IS LOST"); loadTv[0].setTextColor(0xFFFB923C);
+        loadTv[0].postDelayed(() -> { if (android.os.SystemClock.uptimeMillis() >= armedUntil[0]) { long h2; try { h2 = nativeQuickSaveTime(); } catch (Throwable e) { h2 = 0; } loadTv[0].setText(qsWhen(h2)); loadTv[0].setTextColor(0xFFFACC15); } }, 3050);
+        return;
+      }
+      armedUntil[0] = 0; loadTv[0].setText("LOADING…"); loadTv[0].setTextColor(0xFF7DD3FC);
+      try { nativeQuickRequest(2); } catch (Throwable e) {}
+      qsAwait(now + 1500, r -> {
+        if (r == 1) closeMenu.run();
+        else { loadTv[0].setText(r == -1 ? "CAN'T LOAD RIGHT NOW" : "QUICK SAVE IS DAMAGED"); loadTv[0].setTextColor(0xFFF87171); }
+      });
+    });
+    TextView tip = new TextView(this); tip.setText("Each save file has its own quick save. Quick saving works when you're on foot (not swimming, climbing or in a cutscene)."); tip.setTextColor(0xFF64748B); tip.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); tip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f); tip.setPadding(Math.round(4f*d), Math.round(6f*d), 0, 0); list.addView(tip);
+  }
+  void buildGyroRows(LinearLayout list, float d, boolean focusFirst) {
+    final SharedPreferences p = gfxPrefs(); final String[] off = {"Off", "On"};
+    pdaSection(list, d, "VIBRATION");
+    gfxRow(list, d, "Vibration Strength", RUMBLE_NAMES, new int[]{Math.max(0, Math.min(3, p.getInt("rumble_lvl", 3)))}, v -> { p.edit().putInt("rumble_lvl", v).apply(); try { nativeSetRumble(RUMBLE_PCT[v]); } catch (Throwable ignored) {} }, focusFirst);
+    pdaSection(list, d, "GYRO AIMING  \u00B7  TAP L TO RE-CENTER, HOLD L TO PAUSE");
+    gfxRow(list, d, "Gyro Aiming", off, new int[]{gyroOn ? 1 : 0}, v -> { gyroOn = v == 1; p.edit().putBoolean("gyro_on", gyroOn).apply(); applyGyro(); }, false);
+    gfxRow(list, d, "Gyro Sensitivity", GYRO_SENS_NAMES, new int[]{gyroSens}, v -> { gyroSens = v; p.edit().putInt("gyro_sens", v).apply(); applyGyro(); }, false);
+    gfxRow(list, d, "Gyro Invert Y", off, new int[]{gyroInvY ? 1 : 0}, v -> { gyroInvY = v == 1; p.edit().putBoolean("gyro_inv_y", gyroInvY).apply(); }, false);
+    gfxRow(list, d, "Gyro Invert X", off, new int[]{gyroInvX ? 1 : 0}, v -> { gyroInvX = v == 1; p.edit().putBoolean("gyro_inv_x", gyroInvX).apply(); }, false);
+  }
+  void buildGfxRows(LinearLayout list, float d) {
+    final SharedPreferences p = gfxPrefs(); final String[] off = {"Off", "On"};
+    TextView hd = new TextView(this); hd.setText(String.format("CHANGES APPLY INSTANTLY  \u00B7  AUTO = %.2fx ON THIS SCREEN", autoScale)); hd.setTextColor(0xFF7DD3FC); hd.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); hd.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f); hd.setPadding(0, 0, 0, Math.round(6f*d)); list.addView(hd);
+    final String[] scaleNames = GFX_SCALE_NAMES.clone(); scaleNames[0] = String.format("Auto (%.2fx)", autoScale);
+    // One-tap presets: {scale index, FSR mode, aniso index, heat guard}. Touching any of those four rows makes it Custom.
+    final String[] presetNames = {"Custom", "Battery Saver", "Balanced", "Max Quality"};
+    final int[][] presetVals = {null, {4, 4, 2, 1}, {0, 2, 1, 1}, {0, 0, 0, 0}};
+    final int[] presetCur = {Math.max(0, Math.min(3, p.getInt("gfx_preset", 0)))}; final TextView[] presetTv = {null};
+    final Runnable toCustom = () -> { if (presetCur[0] != 0) { presetCur[0] = 0; p.edit().putInt("gfx_preset", 0).apply(); if (presetTv[0] != null) presetTv[0].setText(presetNames[0] + " ▾"); } };
+    pdaSection(list, d, "PERFORMANCE");
+    presetTv[0] = gfxRow(list, d, "Performance Preset", presetNames, presetCur, v -> {
+      p.edit().putInt("gfx_preset", v).apply(); if (v == 0) return;
+      int[] pv = presetVals[v];
+      p.edit().putInt("o0", pv[0]).putBoolean("o0_auto", true).putInt("fsr_mode", pv[1]).putInt("o3", pv[2]).putBoolean("heat_guard", pv[3] == 1).apply();
+      applyLiveScale();
+      try { nativeSetAniso(java.lang.reflect.Array.getInt(GFX_ANISO, pv[2])); } catch (Throwable ignored) {}
+      try { nativeSetHeatGuard(pv[3]); } catch (Throwable ignored) {}
+      list.post(() -> { list.removeAllViews(); buildGfxRows(list, d); pdaGridify(list, d); });  // show the new values
+    }, true);
+    ((View) presetTv[0].getParent()).setTag("full");
+    TextView ph = new TextView(this); ph.setText("SAVER = 2x + FSR PERF  \u00B7  BALANCED = AUTO + FSR QUALITY  \u00B7  MAX = AUTO, NO FSR"); ph.setTextColor(0xFF64748B); ph.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); ph.setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f); ph.setPadding(Math.round(4f*d), 0, 0, Math.round(8f*d)); list.addView(ph);
+    pdaSection(list, d, "DISPLAY");
+    gfxRow(list, d, "Resolution Scale", scaleNames, new int[]{Math.max(0, Math.min(6, p.getInt("o0", 0)))}, v -> { toCustom.run(); p.edit().putInt("o0", v).putBoolean("o0_auto", true).apply(); applyLiveScale(); }, false);
+    gfxRow(list, d, "Aspect Ratio", new String[]{"16:9", "20:9", "4:3"}, new int[]{Math.max(0, Math.min(2, p.getInt("o1", 2)))}, v -> { p.edit().putInt("o1", v).apply(); isNarrow = v == 2; try { nativeSetScreenStyle(v); } catch (Throwable t) {} final View dv = getWindow().getDecorView(); dv.post(() -> { applyNarrowSurface(dv); dv.requestLayout(); }); }, false);
+    gfxRow(list, d, "FSR Upscaling", GFX_FSR_NAMES, new int[]{Math.max(0, Math.min(4, p.getInt("fsr_mode", 0)))}, v -> { toCustom.run(); p.edit().putInt("fsr_mode", v).apply(); applyLiveScale(); }, false);
+    // Lite costs the same as no upscaler; Edge-Adaptive (SGSR) is ~20% more GPU on an SD855 for a little more edge detail.
+    gfxRow(list, d, "Upscaler Sharpening", new String[]{"Lite (Fast)", "Edge-Adaptive"}, new int[]{p.getInt("fsr_sharp", 0) == 1 ? 1 : 0}, v -> { p.edit().putInt("fsr_sharp", v).apply(); applyLiveScale(); }, false);
+    gfxRow(list, d, "Anisotropic Filtering", GFX_ANISO_NAMES, new int[]{Math.max(0, Math.min(4, p.getInt("o3", 0)))}, v -> { toCustom.run(); p.edit().putInt("o3", v).apply(); try { nativeSetAniso(java.lang.reflect.Array.getInt(GFX_ANISO, v)); } catch (Throwable ignored) {} }, false);
+    gfxRow(list, d, "Heat Guard", off, new int[]{p.getBoolean("heat_guard", false) ? 1 : 0}, v -> { toCustom.run(); p.edit().putBoolean("heat_guard", v == 1).apply(); try { nativeSetHeatGuard(v); } catch (Throwable ignored) {} }, false);
+    pdaSection(list, d, "ENHANCEMENTS");
+    final File modDir = amUserDir != null ? new File(amUserDir) : null;
+    if (!getPackageName().endsWith(".remaster"))
+      gfxRow(list, d, "HD Textures", off, new int[]{p.getBoolean("t0", false) ? 1 : 0}, v -> { p.edit().putBoolean("t0", v == 1).apply(); try { nativeSetHdTextures(v); } catch (Throwable ignored) {} }, false);
+    final int gpuTier = getIntent() != null ? getIntent().getIntExtra("FOXHOLLOW_GPU_TIER", 0) : 0;
+    final boolean reflHeavy = reflectionsHeavy(gpuTier);
+    final int[] reflCur = {p.getBoolean("t1", false) ? 1 : 0}; final TextView[] reflTv = {null};
+    reflTv[0] = gfxRow(list, d, "Water Reflections", off, reflCur, v -> {
+      p.edit().putBoolean("t1", v == 1).apply(); writeModConfig(modDir, REFL_MOD, "enabled", v == 1);
+      if (v == 1 && reflHeavy) list.postDelayed(() -> {  // after the A key-up, or it lands on the dialog's button
+        pdaConfirm(this, list, REFL_WARN_TITLE, reflWarnText(gpuTier), "Turn On Anyway", "Cancel", null,
+          () -> { reflCur[0] = 0; if (reflTv[0] != null) reflTv[0].setText("Off"); p.edit().putBoolean("t1", false).apply(); writeModConfig(modDir, REFL_MOD, "enabled", false); });
+      }, 400);
+    }, false);
+    gfxRow(list, d, "Reflection Quality", REFL_Q_NAMES, new int[]{Math.max(0, Math.min(2, p.getInt("refl_q", 2)))}, v -> { p.edit().putInt("refl_q", v).apply(); writeModConfig(modDir, REFL_MOD, "quality", REFL_Q_IDS[v]); }, false);
+    String[] strLabels = {"Floor Reflections", "Water Reflection Strength", "Ice Reflections"};
+    for (int w = 0; w < 3; w++) { final int which = w;
+      gfxRow(list, d, strLabels[w], REFL_STR_NAMES, new int[]{Math.max(0, Math.min(REFL_STR_NAMES.length - 1, p.getInt(REFL_STR_PREFS[w], 0)))}, v -> { p.edit().putInt(REFL_STR_PREFS[which], v).apply(); writeModConfig(modDir, REFL_MOD, REFL_STR_KEYS[which], reflStrength(which, v)); }, false); }
+    if (reflHeavy) {
+      TextView rw = new TextView(this); rw.setText("\u26A0 REFLECTIONS ARE HEAVY ON THIS DEVICE: LOWER FPS, MORE HEAT" + (gpuTier >= 2 ? " (NO FAN)" : ""));
+      rw.setTextColor(0xFFF59E0B); rw.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); rw.setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f);
+      rw.setPadding(Math.round(4f*d), Math.round(2f*d), 0, Math.round(6f*d)); list.addView(rw);
+    }
+    pdaSection(list, d, "OVERLAY");
+    gfxRow(list, d, "FPS Counter", off, new int[]{sFps ? 1 : 0}, v -> { sFps = v == 1; p.edit().putBoolean("t3", sFps).apply(); ensureHud(); }, false);
+    gfxRow(list, d, "Frame Time", off, new int[]{sFt ? 1 : 0}, v -> { sFt = v == 1; p.edit().putBoolean("t6", sFt).apply(); ensureHud(); }, false);
+    gfxRow(list, d, "GPU Load & Clock", off, new int[]{sGpu ? 1 : 0}, v -> { sGpu = v == 1; p.edit().putBoolean("show_gpu", sGpu).apply(); if (sGpu) new Thread(this::readGpuStats).start(); ensureHud(); }, false);
+    gfxRow(list, d, "CPU Clock", off, new int[]{sCpu ? 1 : 0}, v -> { sCpu = v == 1; p.edit().putBoolean("t9", sCpu).apply(); ensureHud(); }, false);
+    gfxRow(list, d, "Temperature", off, new int[]{sTemp ? 1 : 0}, v -> { sTemp = v == 1; p.edit().putBoolean("t4", sTemp).apply(); ensureHud(); }, false);
+    gfxRow(list, d, "RAM Usage", off, new int[]{sRam ? 1 : 0}, v -> { sRam = v == 1; p.edit().putBoolean("t8", sRam).apply(); ensureHud(); }, false);
+    gfxRow(list, d, "Battery", off, new int[]{sBat ? 1 : 0}, v -> { sBat = v == 1; p.edit().putBoolean("t7", sBat).apply(); ensureHud(); }, false);
+    gfxRow(list, d, "Time Left", off, new int[]{sBatLeft ? 1 : 0}, v -> { sBatLeft = v == 1; p.edit().putBoolean("show_batleft", sBatLeft).apply(); ensureHud(); }, false);
+    gfxRow(list, d, "Position", new String[]{"Top-Left", "Top-Right", "Bottom-Left", "Bottom-Right"}, new int[]{Math.max(0, Math.min(3, hudPos))}, v -> { hudPos = v; p.edit().putInt("o6", v).apply(); applyHudLayout(); }, false);
+    gfxRow(list, d, "Size", new String[]{"Compact", "Medium", "Large"}, new int[]{Math.max(0, Math.min(2, hudSize))}, v -> { hudSize = v; p.edit().putInt("o7", v).apply(); applyHudLayout(); }, false);
+  }
+
   void setupHudOverlay() {
     float d = getResources().getDisplayMetrics().density;
     hudView = new TextView(this); hudView.setTextColor(0xFFF8FAFC); hudView.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
@@ -76,7 +509,14 @@ public class FoxhollowActivity extends BorealisActivity { public static native l
     hudView.setBackground(bg); hudView.setPadding(Math.round(8f * d), Math.round(3f * d), Math.round(8f * d), Math.round(3f * d));
     int grav = hudPos == 1 ? (Gravity.TOP | Gravity.END) : hudPos == 2 ? (Gravity.BOTTOM | Gravity.START) : hudPos == 3 ? (Gravity.BOTTOM | Gravity.END) : (Gravity.TOP | Gravity.START);
     FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, grav); lp.setMargins(Math.round(4f * d), Math.round(3f * d), Math.round(4f * d), Math.round(3f * d)); addContentView(hudView, lp);
-    Thread statBg = new Thread(() -> { while (!isFinishing()) { try { if (sCpu) cachedKhz = readMaxCpuKhz(); if (sTemp) cachedTemp = readTempC(); if (sBat) cachedBat = readBatteryStr(); if (sRam) cachedRamKb = readGameRamKb(); Thread.sleep(1000); } catch (Throwable ignored) {} } }); statBg.setDaemon(true); statBg.start(); hudHandler = new Handler(Looper.getMainLooper());
+    Thread statBg = new Thread(() -> { while (!isFinishing()) { try { if (sCpu) cachedKhz = readMaxCpuKhz(); if (sGpu) readGpuStats(); if (sTemp) cachedTemp = readTempC(); if (sBat || sBatLeft) cachedBat = readBatteryStr(); if (sRam) cachedRamKb = readGameRamKb(); Thread.sleep((sBat || sBatLeft) && batSamples < 16 ? 250 : 1000); } catch (Throwable ignored) {} } }); statBg.setDaemon(true); statBg.start();
+    // Dev-only: pocket-hollow/debug_knobs.txt (key=value lines) lets adb change render settings without menu taps.
+    Thread knobs = new Thread(() -> { String last = ""; while (!isFinishing()) { try { Thread.sleep(1000); if (amUserDir == null) continue; File kf = new File(amUserDir, "debug_knobs.txt"); if (!kf.exists()) continue;
+      String txt = new String(java.nio.file.Files.readAllBytes(kf.toPath())).trim(); if (txt.equals(last)) continue; last = txt;
+      for (String ln : txt.split("\\s+")) { String[] kv = ln.split("="); if (kv.length != 2) continue; final String k = kv[0]; final String v = kv[1];
+        runOnUiThread(() -> { try { switch (k) { case "scale": nativeSetRenderScale(Float.parseFloat(v)); break; case "upscaler": nativeSetUpscaler(Integer.parseInt(v)); break;
+          case "aniso": nativeSetAniso(Integer.parseInt(v)); break; case "hd": nativeSetHdTextures(Integer.parseInt(v)); break; case "heat": nativeSetHeatGuard(Integer.parseInt(v)); break; }
+          android.util.Log.i("fhknobs", k + "=" + v); } catch (Throwable ignored) {} }); } } catch (Throwable ignored) {} } }); knobs.setDaemon(true); knobs.start(); hudHandler = new Handler(Looper.getMainLooper());
     hudHandler.post(new Runnable() { @Override public void run() {
       try { long st = nativeGetFrameStats(); int f = (int)(st >>> 32); int us = (int)(st & 0xFFFFFFFFL); long now = System.nanoTime(); if (lastNativeFrames >= 0 && lastStatNs > 0) { float dt = (now - lastStatNs) / 1000000000f; if (dt > 0.05f) curFps = Math.max(0f, (f - lastNativeFrames) / dt); } lastNativeFrames = f; lastStatNs = now; if (us > 0) curMs = us / 1000f; else if (curFps > 0.5f) curMs = 1000f / curFps; if (!bootCleared && f > 30) { bootCleared = true; String cd = getIntent().getStringExtra("FOXHOLLOW_CACHE_DIR"); if (cd != null) new File(cd, "boot_guard.flag").delete(); } } catch (Throwable ignored) {}
       if (hudView != null) { hudView.setText(buildTelemetryPill()); hudHandler.postDelayed(this, 500); }
@@ -92,12 +532,14 @@ public class FoxhollowActivity extends BorealisActivity { public static native l
     if (sFps) addSeg(sb, "FPS", String.format("%.0f", curFps), curFps >= 55f ? 0xFF34D399 : (curFps >= 40f ? 0xFFFBBF24 : 0xFFF87171));
     if (sFt) addSeg(sb, "", String.format("%.1f ms", curMs), 0xFFE2E8F0);
     if (sCpu) { long khz = cachedKhz; if (khz > 0) addSeg(sb, "CPU", String.format("%.2f GHz", khz / 1000000f), 0xFF93C5FD); }
+    if (sGpu) { int gb = cachedGpuBusy, gm = cachedGpuMhz; if (gb >= 0) addSeg(sb, "GPU", gm > 0 ? String.format("%d%% %dMHz", gb, gm) : String.format("%d%%", gb), gb >= 90 ? 0xFFF87171 : (gb >= 70 ? 0xFFFBBF24 : 0xFFC4B5FD)); }
     if (sTemp) { float tc = cachedTemp; if (tc > 0f) addSeg(sb, "", String.format("%.1f\u00B0C", tc), tc >= 75f ? 0xFFF87171 : 0xFFFDE68A); }
     if (sRam) { long kb = cachedRamKb; if (kb > 0) addSeg(sb, "RAM", kb >= 1048576L ? String.format("%.2fG", kb / 1048576f) : String.format("%dM", kb / 1024L), 0xFFCBD5E1); }
     if (sBat && cachedBat != null) { addSeg(sb, "BAT", cachedBat, 0xFF67E8F9); }
+    if (sBatLeft && cachedBatLeft != null) { addSeg(sb, "LEFT", cachedBatLeft, 0xFF86EFAC); }
     return sb;
   }
-  @Override public void onWindowFocusChanged(boolean hasFocus) { super.onWindowFocusChanged(hasFocus); if (hasFocus) { applyGameEdgeToEdge20x9(); if (isNarrow) applyNarrowSurface(getWindow().getDecorView()); } }
+  @Override public void onWindowFocusChanged(boolean hasFocus) { super.onWindowFocusChanged(hasFocus); if (hasFocus) { applyGameEdgeToEdge20x9(); applyNarrowSurface(getWindow().getDecorView()); } }
   @Override protected void onDestroy() { super.onDestroy(); System.exit(0); }
   long cachedGfxKb = 0L; int gfxTick = 0;
   long readGameRamKb() {
@@ -122,7 +564,30 @@ public class FoxhollowActivity extends BorealisActivity { public static native l
     return rssKb + cachedGfxKb;
   }
 
-  String readBatteryStr() { try { BatteryManager bm = (BatteryManager) getSystemService(BATTERY_SERVICE); int pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY); int ua = Math.abs(bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)); return ua > 1000 ? String.format("%d%% (%.1fW)", pct, (ua / 1000000f) * 3.85f) : (pct + "%"); } catch (Throwable ignored) { return null; } }
+  // Battery: percent, power draw, and time left at the current drain (charge counter / smoothed current), unplugged only.
+  double batAvgUa = -1; int batSamples = 0; boolean batWasCharging = false;
+  String readBatteryStr() { try {
+    BatteryManager bm = (BatteryManager) getSystemService(BATTERY_SERVICE);
+    int pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+    int ua = Math.abs(bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW));
+    if (ua > 0 && ua < 1000) ua *= 1000;  // some devices report mA
+    boolean charging = Build.VERSION.SDK_INT >= 23 && bm.isCharging();
+    if (charging != batWasCharging) { batWasCharging = charging; batSamples = 0; batAvgUa = -1; }  // plug/unplug restarts the warm-up
+    if (ua > 1000) {
+      batSamples++;
+      if (batSamples <= 16) batAvgUa = batAvgUa < 0 ? ua : batAvgUa + (ua - batAvgUa) / batSamples;  // warm-up: true mean, 4 Hz
+      else batAvgUa = batAvgUa * 0.85 + ua * 0.15;                                                    // then light smoothing, 1 Hz
+    }
+    String w = ua > 1000 ? String.format(" (%.1fW)", (ua / 1000000f) * 3.85f) : "";
+    String left = "";
+    long uah = bm.getLongProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);
+    if (!charging && uah > 0 && batAvgUa > 20000 && batSamples >= 2) {
+      long mins = Math.round(uah / batAvgUa * 60.0);
+      if (mins > 0 && mins < 48 * 60) left = mins >= 60 ? String.format(" ~%dh", Math.round(mins / 60.0)) : String.format(" ~%dm", mins);
+    } else if (charging) left = " ⚡";
+    cachedBatLeft = left.isEmpty() ? null : left.trim();
+    return pct + "%" + w;
+  } catch (Throwable ignored) { return null; } }
   long readMaxCpuKhz() { long best = 0; for (int c = 0; c < 8; c++) { try (BufferedReader br = new BufferedReader(new FileReader("/sys/devices/system/cpu/cpu" + c + "/cpufreq/scaling_cur_freq"))) { long v = Long.parseLong(br.readLine().trim()); if (v > best) best = v; } catch (Throwable ignored) {} } return best; }
   float readTempC() { for (int z = 0; z < 16; z++) { try (BufferedReader br = new BufferedReader(new FileReader("/sys/class/thermal/thermal_zone" + z + "/temp"))) { float v = Float.parseFloat(br.readLine().trim()); if (v > 1000f) v /= 1000f; if (v >= 20f && v <= 115f) return v; } catch (Throwable ignored) {} } Intent bi = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED)); return bi != null ? bi.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10f : 0f; }
 
@@ -132,7 +597,7 @@ public class FoxhollowActivity extends BorealisActivity { public static native l
       int sw = dm.widthPixels, sh = dm.heightPixels;
       if (Build.VERSION.SDK_INT >= 30) { android.graphics.Rect rb = getWindowManager().getMaximumWindowMetrics().getBounds(); if (rb.width() > 0 && rb.height() > 0) { sw = rb.width(); sh = rb.height(); } }
       int fullW = Math.max(sw, sh), fullH = Math.min(sw, sh);
-      int w43 = Math.min(fullW, Math.round(fullH * 4f / 3f));
+      int w43 = isNarrow ? Math.min(fullW, Math.round(fullH * 4f / 3f)) : ViewGroup.LayoutParams.MATCH_PARENT;
       ViewGroup.LayoutParams lp = v.getLayoutParams();
       if (lp != null && (lp.width != w43 || lp.height != ViewGroup.LayoutParams.MATCH_PARENT)) {
         lp.width = w43; lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
@@ -160,12 +625,12 @@ public class FoxhollowActivity extends BorealisActivity { public static native l
   TextView mkP(float d) { TextView t = new TextView(this); t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f); t.setTypeface(Typeface.DEFAULT_BOLD); t.setPadding(Math.round(9f*d), Math.round(3f*d), Math.round(9f*d), Math.round(3f*d)); return t; }
   void stP(TextView t, String x, int fg, int st, float d) { if (t==null) return; t.setText(x); t.setTextColor(fg); GradientDrawable b = new GradientDrawable(); b.setColor(0x66080C14); b.setCornerRadius(99f*d); b.setStroke(Math.max(1,Math.round(d)), st); t.setBackground(b); }
   void refreshTopBar() { if (touchView==null) return; float d = getResources().getDisplayMetrics().density; boolean v = touchView.getVisibility()==View.VISIBLE; stP(touchPill, v?"PAD ON":"PAD", v?0xFF34D399:0xCC94A3B8, v?0x9934D399:0x4494A3B8, d); alphaPill.setVisibility(v?View.VISIBLE:View.GONE); editPill.setVisibility(v?View.VISIBLE:View.GONE); stP(alphaPill, Math.round(touchView.uiAlpha*100f)+"%", 0xFFE2E8F0, 0x5594A3B8, d); stP(editPill, touchView.editMode?"DONE":"EDIT", touchView.editMode?0xFFFACC15:0xCC94A3B8, touchView.editMode?0xAAFACC15:0x4494A3B8, d); resetPill.setVisibility((v && touchView.editMode)?View.VISIBLE:View.GONE); stP(resetPill, "RESET", 0xFFF87171, 0x99F87171, d); }
-  void setTouchVis(boolean v) { if (aeBtn != null) aeBtn.setVisibility((amethystMod && v) ? View.VISIBLE : View.GONE); if (touchView==null) return; touchView.editMode=false; touchView.setVisibility(v?View.VISIBLE:View.GONE); if (!v) { touchView.resetAll(); try { nativeSetTouchPad(0L); } catch (Throwable ignored) {} } refreshTopBar(); refreshMoonBtn(); }
+  void setTouchVis(boolean v) { if (aeBtn != null) aeBtn.setVisibility(v ? View.VISIBLE : View.GONE); if (touchView==null) return; touchView.editMode=false; touchView.setVisibility(v?View.VISIBLE:View.GONE); if (!v) { touchView.resetAll(); try { nativeSetTouchPad(0L); } catch (Throwable ignored) {} } refreshTopBar(); refreshMoonBtn(); }
   void setMoonBit(int bit, boolean on) { int m = on ? (moonMask | bit) : (moonMask & ~bit); if (m == moonMask) return; moonMask = m; try { nativeSetMoonHeld(m); } catch (Throwable ignored) {} }
   void refreshMoonBtn() { if (moonBtn == null) return; boolean vis = amethystMod && touchView != null && touchView.getVisibility() == View.VISIBLE && java.lang.reflect.Array.getInt(amVals, 18) != 0; moonBtn.setVisibility(vis ? View.VISIBLE : View.GONE); if (!vis) setMoonBit(2, false); }
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
     int kc = e.getKeyCode();
-    if (kc == KeyEvent.KEYCODE_BUTTON_L1 && (e.getAction() == KeyEvent.ACTION_DOWN || e.getAction() == KeyEvent.ACTION_UP)) { setMoonBit(1, e.getAction() == KeyEvent.ACTION_DOWN); } if (amethystMod && (kc == KeyEvent.KEYCODE_BUTTON_THUMBL || kc == KeyEvent.KEYCODE_BUTTON_THUMBR)) { boolean dn = (e.getAction() == KeyEvent.ACTION_DOWN); boolean upEv = (e.getAction() == KeyEvent.ACTION_UP); if (kc == KeyEvent.KEYCODE_BUTTON_THUMBL) l3Down = dn; else r3Down = dn; if (dn && l3Down && r3Down && e.getRepeatCount() == 0) { l3Down = false; r3Down = false; lastR3ToggleMs = 0L; showAmethystMenu(); return true; } if (upEv && kc == KeyEvent.KEYCODE_BUTTON_THUMBR && r3SwallowUp) { r3SwallowUp = false; return true; } if (dn && kc == KeyEvent.KEYCODE_BUTTON_THUMBR && !l3Down && e.getRepeatCount() == 0 && java.lang.reflect.Array.getInt(amVals, 2) != 0) { long nowMs = android.os.SystemClock.uptimeMillis(); if (lastR3ToggleMs != 0L && nowMs - lastR3ToggleMs <= 300L) { lastR3ToggleMs = 0L; r3SwallowUp = true; int nv = (java.lang.reflect.Array.getInt(amVals, 1) == 0) ? 1 : 0; java.lang.reflect.Array.setInt(amVals, 1, nv); writeAmethystCfg(); if (cam360Btn != null) { cam360Btn.setText(nv != 0 ? "360° ON" : "360°"); cam360Btn.setTextColor(nv != 0 ? 0xFFFACC15 : 0xFF38BDF8); } Toast.makeText(this, nv != 0 ? "360° Free Cam: ON" : "360° Free Cam: OFF (C-Menu)", Toast.LENGTH_SHORT).show(); return true; } lastR3ToggleMs = nowMs; } }
+    if (kc == KeyEvent.KEYCODE_BUTTON_L1 && (e.getAction() == KeyEvent.ACTION_DOWN || e.getAction() == KeyEvent.ACTION_UP)) { setMoonBit(1, e.getAction() == KeyEvent.ACTION_DOWN); } if (!amethystMod && (kc == KeyEvent.KEYCODE_BUTTON_THUMBL || kc == KeyEvent.KEYCODE_BUTTON_THUMBR)) { boolean gdn = (e.getAction() == KeyEvent.ACTION_DOWN); if (kc == KeyEvent.KEYCODE_BUTTON_THUMBL) l3Down = gdn; else r3Down = gdn; if (gdn && l3Down && r3Down && e.getRepeatCount() == 0) { l3Down = false; r3Down = false; showAmethystMenu(); return true; } } if (amethystMod && (kc == KeyEvent.KEYCODE_BUTTON_THUMBL || kc == KeyEvent.KEYCODE_BUTTON_THUMBR)) { boolean dn = (e.getAction() == KeyEvent.ACTION_DOWN); boolean upEv = (e.getAction() == KeyEvent.ACTION_UP); if (kc == KeyEvent.KEYCODE_BUTTON_THUMBL) l3Down = dn; else r3Down = dn; if (dn && l3Down && r3Down && e.getRepeatCount() == 0) { l3Down = false; r3Down = false; lastR3ToggleMs = 0L; showAmethystMenu(); return true; } if (upEv && kc == KeyEvent.KEYCODE_BUTTON_THUMBR && r3SwallowUp) { r3SwallowUp = false; return true; } if (dn && kc == KeyEvent.KEYCODE_BUTTON_THUMBR && !l3Down && e.getRepeatCount() == 0 && java.lang.reflect.Array.getInt(amVals, 2) != 0) { long nowMs = android.os.SystemClock.uptimeMillis(); if (lastR3ToggleMs != 0L && nowMs - lastR3ToggleMs <= 300L) { lastR3ToggleMs = 0L; r3SwallowUp = true; int nv = (java.lang.reflect.Array.getInt(amVals, 1) == 0) ? 1 : 0; java.lang.reflect.Array.setInt(amVals, 1, nv); writeAmethystCfg(); if (cam360Btn != null) { cam360Btn.setText(nv != 0 ? "360° ON" : "360°"); cam360Btn.setTextColor(nv != 0 ? 0xFFFACC15 : 0xFF38BDF8); } Toast.makeText(this, nv != 0 ? "360° Free Cam: ON" : "360° Free Cam: OFF (C-Menu)", Toast.LENGTH_SHORT).show(); return true; } lastR3ToggleMs = nowMs; } }
     if (kc == KeyEvent.KEYCODE_BACK || (e.getSource() & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD || (e.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK || (e.getSource() & InputDevice.SOURCE_DPAD) == InputDevice.SOURCE_DPAD) {
       if (touchEnabled && touchView != null && touchView.getVisibility() == View.VISIBLE) setTouchVis(false);
       if (physCustom) {
@@ -287,7 +752,7 @@ public class FoxhollowActivity extends BorealisActivity { public static native l
     FrameLayout root = new FrameLayout(this); root.setBackgroundColor(0xCC020710);
     LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL); card.setGravity(Gravity.CENTER_HORIZONTAL); card.setBackground(pdaFrameBg(d)); card.setPadding(Math.round(22f*d), Math.round(18f*d), Math.round(22f*d), Math.round(18f*d)); card.setClickable(true);
     TextView t = new TextView(this); t.setText("⚠ WARNING ⚠"); t.setTextColor(0xFFF87171); t.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f); t.setGravity(Gravity.CENTER); card.addView(t);
-    TextView b = new TextView(this); b.setText("Unlock All Abilities permanently adds every spell, item and upgrade to this save.\n\nThis CANNOT be undone for this save, even if you turn the option off later."); b.setTextColor(0xFFE0F2FE); b.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f); b.setGravity(Gravity.CENTER); b.setPadding(0, Math.round(10f*d), 0, Math.round(14f*d)); card.addView(b);
+    TextView b = new TextView(this); b.setText("Unlock All Abilities permanently adds every spell, item and upgrade to this save.\n\nIt is tied to the save file you have loaded. The only way to remove it is to erase that save."); b.setTextColor(0xFFE0F2FE); b.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f); b.setGravity(Gravity.CENTER); b.setPadding(0, Math.round(10f*d), 0, Math.round(14f*d)); card.addView(b);
     final android.widget.ProgressBar bar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal); bar.setMax(1000); bar.setProgress(0); bar.setProgressTintList(android.content.res.ColorStateList.valueOf(0xFFFACC15)); bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF1E293B)); card.addView(bar, new LinearLayout.LayoutParams(-1, Math.round(14f*d)));
     TextView h = new TextView(this); h.setText("HOLD [A] (or press and hold here) to confirm   [B] Cancel"); h.setTextColor(0xFFFACC15); h.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); h.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f); h.setGravity(Gravity.CENTER); h.setPadding(0, Math.round(10f*d), 0, 0); card.addView(h);
     int w = Math.min(Math.round(460f*d), Math.round(getResources().getDisplayMetrics().widthPixels * 0.85f));
@@ -315,7 +780,7 @@ public class FoxhollowActivity extends BorealisActivity { public static native l
     hh.post(tick[0]);
   }
   void writeAmethystCfg() { refreshMoonBtn(); if (amUserDir == null || amUserDir.isEmpty()) return; int[] fm = {0, 10, 15, 20, 25, -16, -8}; int fi = java.lang.reflect.Array.getInt(amVals, 4); if (fi < 0 || fi > 6) fi = 0; int fv = java.lang.reflect.Array.getInt(fm, fi); StringBuilder sb = new StringBuilder(); for (int k = 0; k < 40; k++) { if (k > 0) sb.append(' '); sb.append((k == 4) ? fv : ((k == 15 || k == 19 || k == 20 || k == 24 || k == 25) ? 0 : java.lang.reflect.Array.getInt(amVals, k))); } try { java.io.File d = new java.io.File(amUserDir); d.mkdirs(); java.io.FileWriter fw = new java.io.FileWriter(new java.io.File(d, "amethyst_live.cfg"), false); fw.write(sb.toString()); fw.close(); } catch (Throwable ignored) {} }
-  void setupAmethystButton() { float d = getResources().getDisplayMetrics().density; aeBtn = new TextView(this); aeBtn.setText("AE"); aeBtn.setTextColor(0xFF38BDF8); aeBtn.setTypeface(Typeface.DEFAULT_BOLD); aeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f); aeBtn.setPadding(Math.round(11f*d), Math.round(5f*d), Math.round(11f*d), Math.round(5f*d)); GradientDrawable bg = new GradientDrawable(); bg.setColor(0x88061320); bg.setCornerRadius(99f*d); bg.setStroke(Math.max(1, Math.round(1.3f*d)), 0xCC38BDF8); aeBtn.setBackground(bg); FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END); lp.setMargins(0, Math.round(8f*d), Math.round(12f*d), 0); aeBtn.setVisibility((touchView != null && touchView.getVisibility() == View.VISIBLE) ? View.VISIBLE : View.GONE); aeBtn.setOnClickListener(v -> showAmethystMenu()); addContentView(aeBtn, lp); cam360Btn = new TextView(this); cam360Btn.setText("360\u00B0"); cam360Btn.setTextColor(0xFF38BDF8); cam360Btn.setTypeface(Typeface.DEFAULT_BOLD); cam360Btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f); cam360Btn.setPadding(Math.round(10f*d), Math.round(5f*d), Math.round(10f*d), Math.round(5f*d)); GradientDrawable bg2 = new GradientDrawable(); bg2.setColor(0x88061320); bg2.setCornerRadius(99f*d); bg2.setStroke(Math.max(1, Math.round(1.3f*d)), 0xCC38BDF8); cam360Btn.setBackground(bg2); FrameLayout.LayoutParams lp2 = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END); lp2.setMargins(0, Math.round(8f*d), Math.round(52f*d), 0); cam360Btn.setVisibility((touchView != null && touchView.getVisibility() == View.VISIBLE && java.lang.reflect.Array.getInt(amVals, 2) != 0) ? View.VISIBLE : View.GONE); cam360Btn.setOnClickListener(v -> { if (java.lang.reflect.Array.getInt(amVals, 2) == 0) return; int nv = (java.lang.reflect.Array.getInt(amVals, 1) == 0) ? 1 : 0; java.lang.reflect.Array.setInt(amVals, 1, nv); writeAmethystCfg(); cam360Btn.setText(nv != 0 ? "360\u00B0 ON" : "360\u00B0"); cam360Btn.setTextColor(nv != 0 ? 0xFFFACC15 : 0xFF38BDF8); }); addContentView(cam360Btn, lp2); moonBtn = new TextView(this); moonBtn.setText("MOON"); moonBtn.setTextColor(0xFF38BDF8); moonBtn.setTypeface(Typeface.DEFAULT_BOLD); moonBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f); moonBtn.setPadding(Math.round(16f*d), Math.round(12f*d), Math.round(16f*d), Math.round(12f*d)); final GradientDrawable bg3 = new GradientDrawable(); bg3.setColor(0x88061320); bg3.setCornerRadius(99f*d); bg3.setStroke(Math.max(1, Math.round(1.3f*d)), 0xCC38BDF8); moonBtn.setBackground(bg3); FrameLayout.LayoutParams lp3 = new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL | Gravity.END); lp3.setMargins(0, 0, Math.round(12f*d), 0); moonBtn.setOnTouchListener((v, ev) -> { int a = ev.getActionMasked(); if (a == android.view.MotionEvent.ACTION_DOWN) { setMoonBit(2, true); moonBtn.setTextColor(0xFFFACC15); } else if (a == android.view.MotionEvent.ACTION_UP || a == android.view.MotionEvent.ACTION_CANCEL) { setMoonBit(2, false); moonBtn.setTextColor(0xFF38BDF8); } return true; }); addContentView(moonBtn, lp3); refreshMoonBtn(); }
+  void setupAmethystButton() { float d = getResources().getDisplayMetrics().density; aeBtn = new TextView(this); aeBtn.setText(amethystMod ? "AE" : "\u2699"); aeBtn.setTextColor(0xFF38BDF8); aeBtn.setTypeface(Typeface.DEFAULT_BOLD); aeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f); aeBtn.setPadding(Math.round(11f*d), Math.round(5f*d), Math.round(11f*d), Math.round(5f*d)); GradientDrawable bg = new GradientDrawable(); bg.setColor(0x88061320); bg.setCornerRadius(99f*d); bg.setStroke(Math.max(1, Math.round(1.3f*d)), 0xCC38BDF8); aeBtn.setBackground(bg); FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END); lp.setMargins(0, Math.round(8f*d), Math.round(12f*d), 0); aeBtn.setVisibility((touchView != null && touchView.getVisibility() == View.VISIBLE) ? View.VISIBLE : View.GONE); aeBtn.setOnClickListener(v -> showAmethystMenu()); addContentView(aeBtn, lp); cam360Btn = new TextView(this); cam360Btn.setText("360\u00B0"); cam360Btn.setTextColor(0xFF38BDF8); cam360Btn.setTypeface(Typeface.DEFAULT_BOLD); cam360Btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f); cam360Btn.setPadding(Math.round(10f*d), Math.round(5f*d), Math.round(10f*d), Math.round(5f*d)); GradientDrawable bg2 = new GradientDrawable(); bg2.setColor(0x88061320); bg2.setCornerRadius(99f*d); bg2.setStroke(Math.max(1, Math.round(1.3f*d)), 0xCC38BDF8); cam360Btn.setBackground(bg2); FrameLayout.LayoutParams lp2 = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END); lp2.setMargins(0, Math.round(8f*d), Math.round(52f*d), 0); cam360Btn.setVisibility((amethystMod && touchView != null && touchView.getVisibility() == View.VISIBLE && java.lang.reflect.Array.getInt(amVals, 2) != 0) ? View.VISIBLE : View.GONE); cam360Btn.setOnClickListener(v -> { if (java.lang.reflect.Array.getInt(amVals, 2) == 0) return; int nv = (java.lang.reflect.Array.getInt(amVals, 1) == 0) ? 1 : 0; java.lang.reflect.Array.setInt(amVals, 1, nv); writeAmethystCfg(); cam360Btn.setText(nv != 0 ? "360\u00B0 ON" : "360\u00B0"); cam360Btn.setTextColor(nv != 0 ? 0xFFFACC15 : 0xFF38BDF8); }); addContentView(cam360Btn, lp2); moonBtn = new TextView(this); moonBtn.setText("MOON"); moonBtn.setTextColor(0xFF38BDF8); moonBtn.setTypeface(Typeface.DEFAULT_BOLD); moonBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f); moonBtn.setPadding(Math.round(16f*d), Math.round(12f*d), Math.round(16f*d), Math.round(12f*d)); final GradientDrawable bg3 = new GradientDrawable(); bg3.setColor(0x88061320); bg3.setCornerRadius(99f*d); bg3.setStroke(Math.max(1, Math.round(1.3f*d)), 0xCC38BDF8); moonBtn.setBackground(bg3); FrameLayout.LayoutParams lp3 = new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL | Gravity.END); lp3.setMargins(0, 0, Math.round(12f*d), 0); moonBtn.setOnTouchListener((v, ev) -> { int a = ev.getActionMasked(); if (a == android.view.MotionEvent.ACTION_DOWN) { setMoonBit(2, true); moonBtn.setTextColor(0xFFFACC15); } else if (a == android.view.MotionEvent.ACTION_UP || a == android.view.MotionEvent.ACTION_CANCEL) { setMoonBit(2, false); moonBtn.setTextColor(0xFF38BDF8); } return true; }); addContentView(moonBtn, lp3); refreshMoonBtn(); }
 
   android.graphics.drawable.Drawable pdaFrameBg(final float d) {
     return new android.graphics.drawable.Drawable() {
@@ -330,28 +795,29 @@ public class FoxhollowActivity extends BorealisActivity { public static native l
       @Override public void setAlpha(int a) {} @Override public void setColorFilter(android.graphics.ColorFilter cf) {} @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
     };
   }
-  android.graphics.drawable.StateListDrawable amRowBg(float d) {
+  static android.graphics.drawable.StateListDrawable amRowBg(float d) {
     GradientDrawable n = new GradientDrawable(); n.setColor(0x550B1F36); n.setCornerRadius(4f*d); n.setStroke(Math.max(1, Math.round(d)), 0x5538BDF8);
     GradientDrawable f = new GradientDrawable(); f.setColor(0xCC13385C); f.setCornerRadius(4f*d); f.setStroke(Math.max(2, Math.round(1.8f*d)), 0xFFFACC15);
-    android.graphics.drawable.StateListDrawable s = new android.graphics.drawable.StateListDrawable(); s.addState(new int[]{android.R.attr.state_focused}, f); s.addState(new int[]{android.R.attr.state_pressed}, f); s.addState(new int[]{}, n); return s;
+    GradientDrawable ed = new GradientDrawable(); ed.setColor(0xEE0E4A6E); ed.setCornerRadius(4f*d); ed.setStroke(Math.max(2, Math.round(2.2f*d)), 0xFF38BDF8);
+    android.graphics.drawable.StateListDrawable s = new android.graphics.drawable.StateListDrawable(); s.addState(new int[]{android.R.attr.state_activated}, ed); s.addState(new int[]{android.R.attr.state_focused}, f); s.addState(new int[]{android.R.attr.state_pressed}, f); s.addState(new int[]{}, n); return s;
   }
   void showAmethystMenu() {
     final float d = getResources().getDisplayMetrics().density;
-    final String[] tabs = {"CAMERA", "CHARACTER", "CONTROLS", "CHEATS", "MODS", "TROPHIES"};
-    final int[][] tabIdx = {{4, 5, 6}, {9, 0, 28}, {2, 3, 7, 8, 11}, {12, 32, 13, 25, 34, 15, 16, 17, 26, 30, 31, 33}, {20, 21, 27, 29, 22}, {}};
+    final String[] tabs = amethystMod ? new String[]{"GRAPHICS", "CAMERA", "CHARACTER", "CONTROLS", "CHEATS", "MODS", "TROPHIES", "QUICK SAVE"} : new String[]{"GRAPHICS", "CONTROLS", "QUICK SAVE"}; final int nTabs = tabs.length;
+    final int[][] tabIdx = {{}, {4, 5, 6}, {9, 0, 28}, {2, 3, 7, 8, 11}, {12, 32, 13, 25, 34, 15, 16, 17, 26, 30, 31, 33}, {20, 21, 27, 29, 22}, {}, {}};
     final String[] labels = {"Playable Character", "Camera Mode", "R3 360\u00B0 Cam Toggle", "Free Cam Recenter", "Field of View", "Camera Y-Axis", "Camera X-Axis", "Staff Aim Y-Axis", "Arwing Y-Axis", "Full Cutscene Fur", "Game Audio (M)", "Bottom-Left Radar", "Infinite Health", "Infinite Magic", "Max Scarabs", "Never Feed Tricky", "Speed Boost", "Moon Jump", "Instant Dialogue Text", "Skip Cutscenes (Start)", "Hard Mode (Damage Taken)", "One-Hit Kills", "Unlock All Abilities", "Camera Distance", "Camera Height", "Max Resources", "Climb Speed (Ladders/Walls)", "Enemy Respawn Delay", "Krystal in Talking Cutscenes", "Easier Overhead Hits", "Perfect Fear Test", "Easy Flame Challenge", "Arwing Invincibility", "Easy OFP Electric Floor", "Max Fuel Cells"};
-    final String[][] choices = {{"Fox", "Krystal"}, {"Classic (C-Menu)", "360 Free Cam"}, {"Off", "On"}, {"L Trigger", "Z Toggle", "D-Pad Up", "D-Pad Down", "R Trigger"}, {"Default  [\u25A0\u25A1\u25A1\u25A1\u25A1]", "+10\u00B0  [\u25A0\u25A0\u25A1\u25A1\u25A1]", "+15\u00B0  [\u25A0\u25A0\u25A0\u25A1\u25A1]", "+20\u00B0  [\u25A0\u25A0\u25A0\u25A0\u25A1]", "+25\u00B0  [\u25A0\u25A0\u25A0\u25A0\u25A0]", "Closest  [\u25C6\u25C6\u25A1\u25A1\u25A1]", "Closer  [\u25C6\u25A1\u25A1\u25A1\u25A1]"}, {"Normal", "Inverted"}, {"Normal", "Inverted"}, {"Normal", "Inverted"}, {"Normal", "Inverted"}, {"Off (Vanilla)", "On (Always Full)"}, {"Unmuted", "Muted"}, {"Show", "Hidden"}, {"Off", "On"}, {"Off", "On"}, {"Off", "On"}, {"Off", "On"}, {"Off", "1.25x", "1.5x", "2x"}, {"Off", "Hold Z", "Hold D-Pad Up", "Hold Y", "Hold LB"}, {"Off", "On"}, {"Off", "On"}, {"Off", "2x", "3x"}, {"Off", "On"}, {"Off", "On"}, {"Default", "Closer", "Farther", "Farthest"}, {"Default", "Lower", "Higher", "Highest"}, {"Off", "On"}, {"Normal", "2x", "4x"}, {"Normal", "2x Longer", "4x Longer", "Never"}, {"Switch to Fox", "Keep Krystal"}, {"Off", "On"}, {"Off", "On"}, {"Off", "On"}, {"Off", "On"}, {"Off", "On"}, {"Off", "On"}};
+    final String[][] choices = {{"Fox", "Krystal"}, {"Classic (C-Menu)", "360 Free Cam"}, {"Off", "On"}, {"L Trigger", "Z Toggle", "D-Pad Up", "D-Pad Down", "R Trigger"}, {"Default  [\u25A0\u25A1\u25A1\u25A1\u25A1]", "+10\u00B0  [\u25A0\u25A0\u25A1\u25A1\u25A1]", "+15\u00B0  [\u25A0\u25A0\u25A0\u25A1\u25A1]", "+20\u00B0  [\u25A0\u25A0\u25A0\u25A0\u25A1]", "+25\u00B0  [\u25A0\u25A0\u25A0\u25A0\u25A0]", "Closest  [\u25C6\u25C6\u25A1\u25A1\u25A1]", "Closer  [\u25C6\u25A1\u25A1\u25A1\u25A1]"}, {"Normal", "Inverted"}, {"Normal", "Inverted"}, {"Normal", "Inverted"}, {"Normal", "Inverted"}, {"Off (Vanilla)", "On (Always Full)"}, {"Unmuted", "Muted"}, {"Show", "Hidden"}, {"Off", "On"}, {"Off", "On"}, {"Off", "On"}, {"Off", "On"}, {"Off", "1.25x", "1.5x", "2x", "2.5x", "3x"}, {"Off", "Hold Z", "Hold D-Pad Up", "Hold Y", "Hold LB"}, {"Off", "On"}, {"Off", "On"}, {"Off", "2x", "3x"}, {"Off", "On"}, {"Off", "On"}, {"Default", "Closer", "Farther", "Farthest"}, {"Default", "Lower", "Higher", "Highest"}, {"Off", "On"}, {"Normal", "2x", "4x"}, {"Normal", "2x Longer", "4x Longer", "Never"}, {"Switch to Fox", "Keep Krystal"}, {"Off", "On"}, {"Off", "On"}, {"Off", "On"}, {"Off", "On"}, {"Off", "On"}, {"Off", "On"}};
     final int[] curTab = new int[]{0};
     final android.app.Dialog dlg = new android.app.Dialog(this, android.R.style.Theme_Translucent_NoTitleBar_Fullscreen);
-    FrameLayout root = new FrameLayout(this); root.setBackgroundColor(0x99020710); root.setOnClickListener(v -> dlg.dismiss()); LinearLayout card = new LinearLayout(this); card.setClickable(true); card.setOrientation(LinearLayout.VERTICAL); card.setBackground(pdaFrameBg(d)); card.setPadding(Math.round(20f*d), Math.round(14f*d), Math.round(20f*d), Math.round(14f*d));
+    FrameLayout root = new FrameLayout(this); final Runnable[] closePda = {dlg::dismiss}; root.setBackgroundColor(0x99020710); root.setOnClickListener(v -> closePda[0].run()); LinearLayout card = new LinearLayout(this); card.setClickable(true); card.setOrientation(LinearLayout.VERTICAL); card.setBackground(pdaFrameBg(d)); card.setPadding(Math.round(20f*d), Math.round(14f*d), Math.round(20f*d), Math.round(14f*d));
     LinearLayout hdr = new LinearLayout(this); hdr.setOrientation(LinearLayout.HORIZONTAL); hdr.setGravity(Gravity.CENTER_VERTICAL);
-    TextView title = new TextView(this); title.setText("EXTRA OPTIONS  //  PDA"); title.setTextColor(0xFF7DD3FC); title.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f); title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
-    TextView ver = new TextView(this); ver.setText(""); ver.setTextColor(0xFFFACC15); ver.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); ver.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f); TextView closeBtn = new TextView(this); closeBtn.setFocusable(false); closeBtn.setText("\u2715 CLOSE"); closeBtn.setTextColor(0xFFF87171); closeBtn.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); closeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f); closeBtn.setPadding(Math.round(9f*d), Math.round(4f*d), Math.round(9f*d), Math.round(4f*d)); GradientDrawable cbg = new GradientDrawable(); cbg.setColor(0x663B0A14); cbg.setCornerRadius(4f*d); cbg.setStroke(Math.max(1, Math.round(d)), 0xFFF87171); closeBtn.setBackground(cbg); closeBtn.setOnClickListener(v -> dlg.dismiss()); hdr.addView(title); hdr.addView(ver); hdr.addView(closeBtn); card.addView(hdr);
+    TextView title = new TextView(this); title.setText(amethystMod ? "EXTRA OPTIONS  //  PDA" : "SETTINGS  //  PDA"); title.setTextColor(0xFF7DD3FC); title.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f); title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
+    TextView ver = new TextView(this); ver.setText(""); ver.setTextColor(0xFFFACC15); ver.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); ver.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f); TextView closeBtn = new TextView(this); closeBtn.setFocusable(false); closeBtn.setText("\u2715 CLOSE"); closeBtn.setTextColor(0xFFF87171); closeBtn.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); closeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f); closeBtn.setPadding(Math.round(9f*d), Math.round(4f*d), Math.round(9f*d), Math.round(4f*d)); GradientDrawable cbg = new GradientDrawable(); cbg.setColor(0x663B0A14); cbg.setCornerRadius(4f*d); cbg.setStroke(Math.max(1, Math.round(d)), 0xFFF87171); closeBtn.setBackground(cbg); closeBtn.setOnClickListener(v -> closePda[0].run()); hdr.addView(title); hdr.addView(ver); hdr.addView(closeBtn); card.addView(hdr);
     LinearLayout tabBar = new LinearLayout(this); tabBar.setOrientation(LinearLayout.HORIZONTAL); tabBar.setGravity(Gravity.CENTER_VERTICAL); LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(-1, -2); tbLp.topMargin = Math.round(8f*d); tbLp.bottomMargin = Math.round(8f*d);
     TextView lHint = new TextView(this); lHint.setText("[L]"); lHint.setTextColor(0xFF38BDF8); lHint.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); lHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f); tabBar.addView(lHint); final android.widget.HorizontalScrollView tabScroll = new android.widget.HorizontalScrollView(this); tabScroll.setHorizontalScrollBarEnabled(false); tabScroll.setFillViewport(true); final LinearLayout tabStrip = new LinearLayout(this); tabStrip.setOrientation(LinearLayout.HORIZONTAL); tabScroll.addView(tabStrip, new FrameLayout.LayoutParams(-2, -2)); LinearLayout.LayoutParams tsLp = new LinearLayout.LayoutParams(0, -2, 1f); tsLp.leftMargin = Math.round(6f*d); tsLp.rightMargin = Math.round(6f*d); tabBar.addView(tabScroll, tsLp);
-    final TextView[] tabViews = (TextView[]) java.lang.reflect.Array.newInstance(TextView.class, 6); final LinearLayout list = new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL); final Runnable[] rebuild = new Runnable[]{null};
+    final TextView[] tabViews = (TextView[]) java.lang.reflect.Array.newInstance(TextView.class, nTabs); final LinearLayout list = new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL); final Runnable[] rebuild = new Runnable[]{null};
 
-    for (int t = 0; t < 6; t++) {
+    for (int t = 0; t < nTabs; t++) {
       final int ti = t; TextView tv = new TextView(this); tv.setText((String) java.lang.reflect.Array.get(tabs, t)); tv.setGravity(Gravity.CENTER); tv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
       tv.setPadding(Math.round(6f*d), Math.round(5f*d), Math.round(6f*d), Math.round(5f*d)); tv.setPadding(Math.round(12f*d), Math.round(6f*d), Math.round(12f*d), Math.round(6f*d)); tv.setSingleLine(true); LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2); lp.leftMargin = Math.round(3f*d); lp.rightMargin = Math.round(3f*d);
       tv.setOnClickListener(v -> { java.lang.reflect.Array.setInt(curTab, 0, ti); ((Runnable) java.lang.reflect.Array.get(rebuild, 0)).run(); }); java.lang.reflect.Array.set(tabViews, t, tv); tabStrip.addView(tv, lp);
@@ -360,43 +826,95 @@ public class FoxhollowActivity extends BorealisActivity { public static native l
     ScrollView sv = new ScrollView(this); sv.setFillViewport(true); sv.addView(list, new FrameLayout.LayoutParams(-1, -2)); card.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1f));
     java.lang.reflect.Array.set(rebuild, 0, (Runnable) () -> {
       int ct = java.lang.reflect.Array.getInt(curTab, 0);
-      for (int t = 0; t < 6; t++) { TextView tv = (TextView) java.lang.reflect.Array.get(tabViews, t); boolean act = (t == ct); tv.setTextColor(act ? 0xFF04101C : 0xFF93C5FD); GradientDrawable g = new GradientDrawable(); g.setColor(act ? 0xFF38BDF8 : 0x440B1F36); g.setCornerRadius(3f*d); g.setStroke(Math.max(1, Math.round(d)), act ? 0xFFFACC15 : 0x5538BDF8); tv.setBackground(g); if (act) { final TextView selTab = tv; tabScroll.post(() -> tabScroll.smoothScrollTo(Math.max(0, selTab.getLeft() - (tabScroll.getWidth() - selTab.getWidth()) / 2), 0)); } }
-      list.removeAllViews();
-      if (ct == 5) { long am = readAchMask(); int got = Long.bitCount(am & ((1L << ACH_NAMES.length) - 1)); TextView hd = new TextView(this); boolean cheatsOn = false; for (int ci : new int[]{13, 14, 16, 17, 18, 22, 23, 28, 33, 34, 35, 36, 37}) { if (java.lang.reflect.Array.getInt(amVals, ci) != 0) cheatsOn = true; } hd.setText(got + " / " + ACH_NAMES.length + " UNLOCKED" + (cheatsOn ? "   —   TRACKING PAUSED: cheats are on" : "")); hd.setTextColor(cheatsOn ? 0xFFF87171 : 0xFF7DD3FC); hd.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); hd.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f); hd.setPadding(0, 0, 0, Math.round(6f*d)); list.addView(hd);
+      for (int t = 0; t < nTabs; t++) { TextView tv = (TextView) java.lang.reflect.Array.get(tabViews, t); boolean act = (t == ct); tv.setTextColor(act ? 0xFF04101C : 0xFF93C5FD); GradientDrawable g = new GradientDrawable(); g.setColor(act ? 0xFF38BDF8 : 0x440B1F36); g.setCornerRadius(3f*d); g.setStroke(Math.max(1, Math.round(d)), act ? 0xFFFACC15 : 0x5538BDF8); tv.setBackground(g); if (act) { final TextView selTab = tv; tabScroll.post(() -> tabScroll.smoothScrollTo(Math.max(0, selTab.getLeft() - (tabScroll.getWidth() - selTab.getWidth()) / 2), 0)); } }
+      list.removeAllViews(); list.post(() -> pdaGridify(list, d));
+      if (ct == 0) { buildGfxRows(list, d); return; }
+      if (!amethystMod && ct == 1) { buildGyroRows(list, d, true); return; }
+      if ((!amethystMod && ct == 2) || (amethystMod && ct == 7)) { buildQuickSaveRows(list, d, closePda[0]); return; }
+      if (amethystMod && ct == 3) buildGyroRows(list, d, false);
+      if (ct == 6) { long am = readAchMask(); int got = Long.bitCount(am & ((1L << ACH_NAMES.length) - 1)); TextView hd = new TextView(this); boolean cheatsOn = false; for (int ci : new int[]{13, 14, 16, 17, 18, 22, 23, 28, 33, 34, 35, 36, 37}) { if (java.lang.reflect.Array.getInt(amVals, ci) != 0) cheatsOn = true; } hd.setText(got + " / " + ACH_NAMES.length + " UNLOCKED" + (cheatsOn ? "   —   TRACKING PAUSED: cheats are on" : "")); hd.setTextColor(cheatsOn ? 0xFFF87171 : 0xFF7DD3FC); hd.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); hd.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f); hd.setPadding(0, 0, 0, Math.round(6f*d)); list.addView(hd);
         for (int k = 0; k < ACH_NAMES.length; k++) { boolean on = ((am >>> k) & 1L) != 0L; LinearLayout row = new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(Gravity.CENTER_VERTICAL); row.setFocusable(true); row.setFocusableInTouchMode(true); row.setBackground(amRowBg(d)); row.setPadding(Math.round(12f*d), Math.round(7f*d), Math.round(12f*d), Math.round(7f*d)); LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2); rlp.bottomMargin = Math.round(5f*d);
           TextView lk = new TextView(this); lk.setText(ACH_NAMES[k]); lk.setTextColor(on ? 0xFFE0F2FE : 0xFF64748B); lk.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); lk.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f); lk.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
           TextView st = new TextView(this); st.setText(on ? "★ UNLOCKED" : "LOCKED"); st.setTextColor(on ? 0xFFFACC15 : 0xFF475569); st.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); st.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
           row.addView(lk); row.addView(st); list.addView(row, rlp); if (k == 0) row.post(row::requestFocus); }
         return; }
       int[] idxs = (int[]) java.lang.reflect.Array.get(tabIdx, ct);
+      final boolean hardOn = java.lang.reflect.Array.getInt(amVals, 21) != 0;  // Hard Mode = vanilla: cheats + helper mods off (native enforces too)
+      final boolean cheatsLocked = hardOn && (ct == 4 || ct == 5);
+      if (cheatsLocked) { TextView hn = new TextView(this); hn.setText(ct == 4 ? "⚠ CHEATS ARE OFF WHILE HARD MODE IS ON  ·  TURN HARD MODE OFF TO USE THEM" : "⚠ HARD MODE PLAYS VANILLA  ·  HELPER MODS AND CHEATS ARE OFF"); hn.setTextColor(0xFFF59E0B); hn.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); hn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f); hn.setPadding(Math.round(4f*d), Math.round(2f*d), 0, Math.round(6f*d)); list.addView(hn); }
       for (int j = 0; j < java.lang.reflect.Array.getLength(idxs); j++) {
         final int idx = java.lang.reflect.Array.getInt(idxs, j); LinearLayout row = new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(Gravity.CENTER_VERTICAL); row.setFocusable(true); row.setFocusableInTouchMode(true); row.setClickable(true); row.setBackground(amRowBg(d));
-        row.setPadding(Math.round(12f*d), Math.round(9f*d), Math.round(12f*d), Math.round(9f*d)); LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2); rlp.bottomMargin = Math.round(6f*d);
+        row.setPadding(Math.round(12f*d), Math.round(7f*d), Math.round(12f*d), Math.round(7f*d)); LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2); rlp.bottomMargin = Math.round(5f*d);
         TextView lk = new TextView(this); lk.setText((String) java.lang.reflect.Array.get(labels, idx)); lk.setTextColor(0xFFE0F2FE); lk.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); lk.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f); lk.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
         final TextView tv = new TextView(this); tv.setTextColor(0xFFFACC15); tv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         String[] c0 = (String[]) java.lang.reflect.Array.get(choices, idx); if (idx == 0) { tv.setText("◂ " + (String) java.lang.reflect.Array.get(c0, java.lang.reflect.Array.getInt(amVals, 12)) + " ▸"); } else { tv.setText("\u25C2 " + (String) java.lang.reflect.Array.get(c0, java.lang.reflect.Array.getInt(amVals, idx == 9 ? 0 : (idx == 0 ? 12 : (idx >= 12 ? (idx >= 25 ? idx + 3 : idx + 1) : idx)))) + " \u25B8"); }
-        final java.util.function.IntConsumer step = delta -> {  String[] c = (String[]) java.lang.reflect.Array.get(choices, idx); int len = java.lang.reflect.Array.getLength(c); int next = (java.lang.reflect.Array.getInt(amVals, idx == 9 ? 0 : (idx == 0 ? 12 : (idx >= 12 ? (idx >= 25 ? idx + 3 : idx + 1) : idx))) + delta + len) % len; int saveIdx = (idx == 9 ? 0 : (idx == 0 ? 12 : (idx >= 12 ? (idx >= 25 ? idx + 3 : idx + 1) : idx))); if (saveIdx == 23 && next != 0) { showUnlockAllConfirm(() -> { java.lang.reflect.Array.setInt(amVals, 23, 1); tv.setText("\u25C2 " + (String) java.lang.reflect.Array.get(c, 1) + " \u25B8"); getSharedPreferences("foxhollow_pocket_prefs_v11", MODE_PRIVATE).edit().putInt("am_23", 1).apply(); writeAmethystCfg(); }); return; } java.lang.reflect.Array.setInt(amVals, saveIdx, next); tv.setText("\u25C2 " + (String) java.lang.reflect.Array.get(c, next) + " \u25B8"); getSharedPreferences("foxhollow_pocket_prefs_v11", MODE_PRIVATE).edit().putInt("am_" + saveIdx, next).apply(); writeAmethystCfg(); if (saveIdx == 12) { try { nativeSetKrystalSwap(next); } catch (Throwable ignored) {} } };
-        row.setOnClickListener(v -> step.accept(1)); row.setOnKeyListener((v, kc, ev) -> { if (ev.getAction() == KeyEvent.ACTION_DOWN) { if (kc == KeyEvent.KEYCODE_DPAD_LEFT) { step.accept(-1); return true; } if (kc == KeyEvent.KEYCODE_DPAD_RIGHT) { step.accept(1); return true; } } return false; });
+        final java.util.function.IntConsumer step = delta -> {  String[] c = (String[]) java.lang.reflect.Array.get(choices, idx); int len = java.lang.reflect.Array.getLength(c); int next = (java.lang.reflect.Array.getInt(amVals, idx == 9 ? 0 : (idx == 0 ? 12 : (idx >= 12 ? (idx >= 25 ? idx + 3 : idx + 1) : idx))) + delta + len) % len; int saveIdx = (idx == 9 ? 0 : (idx == 0 ? 12 : (idx >= 12 ? (idx >= 25 ? idx + 3 : idx + 1) : idx))); if (saveIdx == 23 && next != 0) { showUnlockAllConfirm(() -> { java.lang.reflect.Array.setInt(amVals, 23, 1); tv.setText("\u25C2 " + (String) java.lang.reflect.Array.get(c, 1) + " \u25B8"); amFix(tv, c); getSharedPreferences("foxhollow_pocket_prefs_v11", MODE_PRIVATE).edit().putInt("am_23", 1).apply(); writeAmethystCfg(); }); return; } java.lang.reflect.Array.setInt(amVals, saveIdx, next); tv.setText("\u25C2 " + (String) java.lang.reflect.Array.get(c, next) + " \u25B8"); amFix(tv, c); getSharedPreferences("foxhollow_pocket_prefs_v11", MODE_PRIVATE).edit().putInt("am_" + saveIdx, next).apply(); writeAmethystCfg(); if (saveIdx == 21) { pdaExitEdit(); tv.post(() -> ((Runnable) java.lang.reflect.Array.get(rebuild, 0)).run()); } if (saveIdx == 12) { try { nativeSetKrystalSwap(next); } catch (Throwable ignored) {} } };
+        amFix(tv, c0); final boolean amDrop = c0.length > 2; if (!amDrop) pdaToggleRows.add(row);
+        if (idx == 22) {  // Unlock All is tied to the loaded save slot; only erasing that save removes it
+          int us = -1; try { us = nativeUnlockAllState(); } catch (Throwable e) {}
+          if (us == 1) { tv.setTextColor(0xFF4ADE80); tv.setText("On · This Save"); row.setOnClickListener(v -> Toast.makeText(this, "Unlocked on this save file. Erase the save to remove it.", Toast.LENGTH_LONG).show()); }
+          else if (cheatsLocked) { lk.setTextColor(0xFF64748B); tv.setTextColor(0xFF475569); tv.setText("Locked"); row.setOnClickListener(v -> Toast.makeText(this, "Turn off Hard Mode to use helper mods", Toast.LENGTH_SHORT).show()); }
+          else if (us < 0) { tv.setTextColor(0xFF64748B); tv.setText("No Save"); row.setOnClickListener(v -> Toast.makeText(this, "Load a save file first", Toast.LENGTH_SHORT).show()); }
+          else { tv.setText("Off"); row.setOnClickListener(v -> showUnlockAllConfirm(() -> { int r = 0; try { r = nativeUnlockAllMark(); } catch (Throwable e) {}
+            if (r == 1) tv.post(() -> ((Runnable) java.lang.reflect.Array.get(rebuild, 0)).run()); else Toast.makeText(this, "Load a save file first", Toast.LENGTH_SHORT).show(); })); }
+          row.addView(lk); row.addView(tv); list.addView(row, rlp); if (j == 0) row.post(row::requestFocus); continue;
+        }
+        if (cheatsLocked && idx != 20) { lk.setTextColor(0xFF64748B); tv.setTextColor(0xFF475569); tv.setText("Locked"); row.setOnClickListener(v -> Toast.makeText(this, ct == 4 ? "Turn off Hard Mode to use cheats" : "Turn off Hard Mode to use helper mods", Toast.LENGTH_SHORT).show()); row.addView(lk); row.addView(tv); list.addView(row, rlp); if (j == 0) row.post(row::requestFocus); continue; }
+        final int amSave = idx == 9 ? 0 : (idx == 0 ? 12 : (idx >= 12 ? (idx >= 25 ? idx + 3 : idx + 1) : idx));
+        row.setOnClickListener(v -> { if (amDrop) { String[] c = (String[]) java.lang.reflect.Array.get(choices, idx); final int cur = java.lang.reflect.Array.getInt(amVals, amSave); showChoiceDropdown(tv, c, cur, j2 -> step.accept(j2 - cur)); }
+          else if (v.isInTouchMode()) step.accept(1); else if (pdaEditRow[0] == v) pdaExitEdit(); else pdaEnterEdit(v, tv); });
+        row.setOnKeyListener((v, kc, ev) -> { if (!amDrop && (kc == KeyEvent.KEYCODE_DPAD_LEFT || kc == KeyEvent.KEYCODE_DPAD_RIGHT)) { if (ev.getAction() == KeyEvent.ACTION_DOWN) step.accept(kc == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1); return true; } return false; });
         row.addView(lk); row.addView(tv); list.addView(row, rlp); if (j == 0) row.post(row::requestFocus);
       }
     });
     ((Runnable) java.lang.reflect.Array.get(rebuild, 0)).run();
-    TextView ftr = new TextView(this); ftr.setText("[L/R] Tab   [\u25C2/\u25B8 or A] Change   [X] Reset   [B] Close"); ftr.setTextColor(0xFF7DD3FC); ftr.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); ftr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f); ftr.setGravity(Gravity.CENTER); ftr.setPadding(0, Math.round(8f*d), 0, 0); card.addView(ftr);
-    int maxW = Math.min(Math.round(500f*d), Math.round(getResources().getDisplayMetrics().widthPixels * 0.88f)); int maxH = Math.round(getResources().getDisplayMetrics().heightPixels * 0.84f);
+    TextView ftr = new TextView(this); ftr.setText(amethystMod ? "[L/R] Tab   [D-Pad] Move   [A] Change   [B] Back   [X] Reset Mods" : "[L/R] Tab   [D-Pad] Move   [A] Change   [B] Back"); ftr.setTextColor(0xFF7DD3FC); ftr.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); ftr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f); ftr.setGravity(Gravity.CENTER); ftr.setPadding(0, Math.round(8f*d), 0, 0); card.addView(ftr);
+    int maxW = Math.min(Math.round(820f*d), Math.round(getResources().getDisplayMetrics().widthPixels * 0.90f)); int maxH = Math.round(getResources().getDisplayMetrics().heightPixels * 0.92f);
     root.addView(card, new FrameLayout.LayoutParams(maxW, maxH, Gravity.CENTER)); dlg.setContentView(root, new ViewGroup.LayoutParams(-1, -1));
+    final boolean[] thumbs = {false, false}; final long pdaOpenedAt = android.os.SystemClock.uptimeMillis();
     dlg.setOnKeyListener((dIf, kc, ev) -> {
+      if (kc == KeyEvent.KEYCODE_BUTTON_THUMBL || kc == KeyEvent.KEYCODE_BUTTON_THUMBR) {  // L3/R3 never reach the rows; L3+R3 closes
+        // Only presses that began after the menu opened count: controllers re-send the opening L3+R3.
+        boolean dn = ev.getAction() == KeyEvent.ACTION_DOWN && ev.getDownTime() > pdaOpenedAt; thumbs[kc == KeyEvent.KEYCODE_BUTTON_THUMBL ? 0 : 1] = dn;
+        if (dn && ev.getRepeatCount() == 0 && thumbs[0] && thumbs[1]) closePda[0].run();
+        return true;
+      }
+      if (kc == KeyEvent.KEYCODE_DPAD_LEFT || kc == KeyEvent.KEYCODE_DPAD_RIGHT) {  // On/Off rows: left/right change the value; other rows: hop columns
+        if (pdaEditRow[0] != null && pdaEditRow[0] == dlg.getCurrentFocus()) return false;
+        if (ev.getAction() == KeyEvent.ACTION_DOWN) {
+          View cf = dlg.getCurrentFocus();
+          if (cf != null && cf.getParent() instanceof LinearLayout && cf.getParent() != list) {
+            LinearLayout pr = (LinearLayout) cf.getParent();
+            if (pr.getOrientation() == LinearLayout.HORIZONTAL && pr.getParent() == list) {
+              int at = pr.indexOfChild(cf), to = at + (kc == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1);
+              if (to >= 0 && to < pr.getChildCount() && pr.getChildAt(to).isFocusable()) pr.getChildAt(to).requestFocus();
+            }
+          }
+        }
+        return true;
+      }
+      if (pdaEditRow[0] != null) {  // editing an On/Off row: B (or up/down) returns to free select
+        if (pdaEditRow[0] != dlg.getCurrentFocus()) pdaExitEdit();
+        else if (kc == KeyEvent.KEYCODE_BUTTON_B || kc == KeyEvent.KEYCODE_BACK || kc == KeyEvent.KEYCODE_DPAD_UP || kc == KeyEvent.KEYCODE_DPAD_DOWN) { if (ev.getAction() == KeyEvent.ACTION_DOWN && ev.getRepeatCount() == 0) pdaExitEdit(); return true; }
+      }
       if (ev.getAction() == KeyEvent.ACTION_DOWN) {
         if ((kc == KeyEvent.KEYCODE_DPAD_DOWN || kc == KeyEvent.KEYCODE_DPAD_UP) && list.getChildCount() > 0) {
-          View cf = dlg.getCurrentFocus();
-          if (cf == null || cf.getParent() != list) { list.getChildAt(0).requestFocus(); return true; }
+          View cf = dlg.getCurrentFocus(); boolean inList = false; for (View pv = cf; pv != null; pv = (pv.getParent() instanceof View) ? (View) pv.getParent() : null) if (pv == list) { inList = true; break; }
+          if (!inList) { java.util.ArrayList<View> fs = list.getFocusables(View.FOCUS_DOWN); if (!fs.isEmpty()) fs.get(0).requestFocus(); return true; }
+
         }
-        if (kc == KeyEvent.KEYCODE_BUTTON_B || kc == KeyEvent.KEYCODE_BACK) { dlg.dismiss(); return true; }
-        if (kc == KeyEvent.KEYCODE_BUTTON_L1) { java.lang.reflect.Array.setInt(curTab, 0, (java.lang.reflect.Array.getInt(curTab, 0) + 5) % 6); ((Runnable) java.lang.reflect.Array.get(rebuild, 0)).run(); return true; }
-        if (kc == KeyEvent.KEYCODE_BUTTON_R1) { java.lang.reflect.Array.setInt(curTab, 0, (java.lang.reflect.Array.getInt(curTab, 0) + 1) % 6); ((Runnable) java.lang.reflect.Array.get(rebuild, 0)).run(); return true; }
-        if (kc == KeyEvent.KEYCODE_BUTTON_X) { SharedPreferences.Editor ed = getSharedPreferences("foxhollow_pocket_prefs_v11", MODE_PRIVATE).edit(); for (int k = 0; k < 40; k++) { int dv = (k == 2) ? 1 : 0; java.lang.reflect.Array.setInt(amVals, k, dv); ed.putInt("am_" + k, dv); } try { nativeSetKrystalSwap(0); } catch (Throwable ignored) {} ed.apply(); writeAmethystCfg(); ((Runnable) java.lang.reflect.Array.get(rebuild, 0)).run(); return true; }
+        if (kc == KeyEvent.KEYCODE_BUTTON_B || kc == KeyEvent.KEYCODE_BACK) { if (ev.getAction() == KeyEvent.ACTION_DOWN && ev.getRepeatCount() == 0) closePda[0].run(); return true; }
+        if (kc == KeyEvent.KEYCODE_BUTTON_L1) { java.lang.reflect.Array.setInt(curTab, 0, (java.lang.reflect.Array.getInt(curTab, 0) + nTabs - 1) % nTabs); ((Runnable) java.lang.reflect.Array.get(rebuild, 0)).run(); return true; }
+        if (kc == KeyEvent.KEYCODE_BUTTON_R1) { java.lang.reflect.Array.setInt(curTab, 0, (java.lang.reflect.Array.getInt(curTab, 0) + 1) % nTabs); ((Runnable) java.lang.reflect.Array.get(rebuild, 0)).run(); return true; }
+        if (kc == KeyEvent.KEYCODE_BUTTON_X && amethystMod && java.lang.reflect.Array.getInt(curTab, 0) != 0 && java.lang.reflect.Array.getInt(curTab, 0) < 6) { SharedPreferences.Editor ed = getSharedPreferences("foxhollow_pocket_prefs_v11", MODE_PRIVATE).edit(); for (int k = 0; k < 40; k++) { int dv = (k == 2) ? 1 : 0; java.lang.reflect.Array.setInt(amVals, k, dv); ed.putInt("am_" + k, dv); } try { nativeSetKrystalSwap(0); } catch (Throwable ignored) {} ed.apply(); writeAmethystCfg(); ((Runnable) java.lang.reflect.Array.get(rebuild, 0)).run(); return true; }
       } return false;
     });
-    dlg.setOnShowListener(dIf -> { if (list.getChildCount() > 0) { View first = list.getChildAt(0); first.requestFocusFromTouch(); first.requestFocus(); } });
-    dlg.setOnDismissListener(dIf -> applyGameEdgeToEdge20x9()); dlg.show(); applyGameEdgeToEdge20x9();
+    dlg.setOnShowListener(dIf -> { java.util.ArrayList<View> fs = list.getFocusables(View.FOCUS_DOWN); if (!fs.isEmpty()) { View first = fs.get(0); first.requestFocusFromTouch(); first.requestFocus(); } });
+    dlg.setOnDismissListener(dIf -> { pdaEditRow[0] = null; pdaEditTv[0] = null; applyGameEdgeToEdge20x9(); });
+    if (dlg.getWindow() != null) dlg.getWindow().setWindowAnimations(0);
+    final View[] pdaParts = {hdr, tabBar, sv, ftr};
+    closePda[0] = () -> pdaPowerOff(dlg, root, card, pdaParts);
+    immersiveShow(dlg); applyGameEdgeToEdge20x9();
+    pdaPowerOn(root, card, pdaParts, maxH, d);
   }
 }

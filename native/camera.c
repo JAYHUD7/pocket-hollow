@@ -777,18 +777,24 @@ f32* Camera_GetInverseViewMatrix(void) {
     return gCameraInverseViewMatrix;
 }
 
+int fhKrystalSeqCameraShift(f32* out);
 void Camera_UpdateViewMatrices(void) {
     Camera* cameras;
     Camera* camera;
     MatrixTransform transform;
     f32 rotationMatrix[16];
     f32 shakeOffset = 0.0f;
+    f32 kshift[3] = {0.0f, 0.0f, 0.0f};
+    fhKrystalSeqCameraShift(kshift);
 
     cameras = gCameras;
     camera = &cameras[gCameraCurrentViewIndex];
     transform.x = -(camera->x - playerMapOffsetX);
     transform.y = -camera->y;
     transform.z = -(camera->z - playerMapOffsetZ);
+    transform.x -= kshift[0];
+    transform.y -= kshift[1];
+    transform.z -= kshift[2];
     transform.rotX = camera->yaw + 0x8000;
     transform.rotY = camera->pitch;
     transform.rotZ = camera->roll;
@@ -808,6 +814,9 @@ void Camera_UpdateViewMatrices(void) {
     transform.x = camera->x - playerMapOffsetX;
     transform.y = camera->y;
     transform.z = camera->z - playerMapOffsetZ;
+    transform.x += kshift[0];
+    transform.y += kshift[1];
+    transform.z += kshift[2];
     transform.rotX = -(camera->yaw + 0x8000);
     transform.rotY = -camera->pitch;
     transform.rotZ = -camera->roll;

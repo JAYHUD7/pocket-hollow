@@ -154,8 +154,15 @@ void firstPersonDoControls(CameraObject* camera) {
     f32 zoom2;
 
     focus = (GameObject*)camera->anim.targetObj;
-    stickX = padGetStickX(0);
-    stickY = fhConfigInvertStaffAimY() ? -padGetStickY(0) : padGetStickY(0);
+    {
+        float gx, gy;
+        int sx = padGetStickX(0), sy = fhConfigInvertStaffAimY() ? -padGetStickY(0) : padGetStickY(0);
+        fhGyroAim(&gx, &gy);
+        sx += (int)(gx * 72.0f);
+        sy += (int)(gy * 72.0f);
+        stickX = (s8)(sx > 127 ? 127 : (sx < -127 ? -127 : sx));
+        stickY = (s8)(sy > 127 ? 127 : (sy < -127 ? -127 : sy));
+    }
     t = (60.0f - camera->fov) / 50.0f;
     zoom = (t < 0.0f) ? 0.0f : ((t > 1.0f) ? 1.0f : t);
     spin = stickX * (6.0f - 4.0f * zoom);

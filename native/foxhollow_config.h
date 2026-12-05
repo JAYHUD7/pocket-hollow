@@ -73,6 +73,14 @@ int fhAchIsUnlocked(int id);
 void fhAchCount(int counter);
 int fhAchCounter(int counter);
 int fhCheatsActive(void);
+int fhConfigTakePendingScreenStyle(void); /* 1 if the aspect ratio was just changed live */
+/* Gyro aiming: virtual stick offset (-1..1, +x = right, +y = same as stick up) from the phone's gyroscope.
+   Call only from aim/flight controls; re-centers automatically when a new aim session starts. */
+void fhGyroAim(float* outX, float* outY);
+/* Cheat-earned achievements: conditions that became true while cheats were on are remembered (persisted)
+   and only award after that condition has gone false and come back legitimately. */
+void fhAchBlock(unsigned long long conditionMask);
+void fhAchAward(unsigned long long conditionMask);
 int fhConfigKrystalSwap(void);
 int fhConfigFreeCamera(void);
 int fhConfigCMenuBtn(void);

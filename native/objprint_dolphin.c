@@ -2696,7 +2696,7 @@ int fhKrystalFingerGripDelta(int joint, int upTo, float* outDelta);
 #define FH_KRYSTAL_HAND_JOINT 5
 
 static const s16 sFhKrystalStaffEndGripMoves[] = {
-    147,  149,  1125, 1135, 1109, 1112, 1113, 1114, 1120, 1122, 1124, 1126, 1128, 1129,
+    147,  149,  /* 1125 twirl: Fox slides to mid-staff and spins it there; Krystal matches him with no shift */ 1135, 1109, 1112, 1113, 1114, 1120, 1122, 1124, 1126, 1128, 1129,
     1130, 1131, 1132, 1133, 1134, 1136, 1137, 1138, 1139, 1145, 1152, 151,  152,  153,  154,
 };
 
@@ -3014,6 +3014,38 @@ static void fhKrystalStaffAimSlot(GameObject* parent, GameObject* staff, int joi
     m[11] += m[10] * slide;
 }
 
+/* Krystal's staff = Fox's, frame for frame: pose Fox's skeleton with the same animation, take the staff's
+   transform relative to his hand, and apply it to her hand. Her palm sits FH_KRYSTAL_PALM_Z further along the
+   hand axis than his (measured: her combo grip looks right at hand-z -8.5 where Fox's is -13.9). */
+#define FH_KRYSTAL_PALM_Z 0.0f /* exact Fox grip; offset along the hand pushed tilted holds (shield) out of her palm */
+int fhKrystalPoseFox(void* objPtr);
+const f32* fhKrystalFoxPosedJoint(int joint);
+int fhKrystalJointUnder(int joint, int ancestor);
+static int fhKrystalFoxStaffPose(GameObject* parent, int joint, const f32* local, f32* out) {
+    const f32* f5;
+    const f32* fj;
+    const f32* k5;
+    Mtx fs, inv, rel;
+    /* only a staff held in the hand; on her back it keeps the holster/retarget placement */
+    if (joint < 0 || !fhKrystalJointUnder(joint, FH_KRYSTAL_HAND_JOINT) || !fhKrystalPoseFox((void*)parent)) {
+        return 0;
+    }
+    f5 = fhKrystalFoxPosedJoint(FH_KRYSTAL_HAND_JOINT);
+    fj = fhKrystalFoxPosedJoint(joint);
+    k5 = (const f32*)ObjModel_GetJointMatrix((u8*)Obj_GetActiveModel(parent), FH_KRYSTAL_HAND_JOINT);
+    if (f5 == NULL || fj == NULL || k5 == NULL) {
+        return 0;
+    }
+    PSMTXConcat((MtxPtr)fj, (MtxPtr)local, fs);
+    if (PSMTXInverse((MtxPtr)f5, inv) == 0) {
+        return 0;
+    }
+    PSMTXConcat(inv, fs, rel);
+    rel[2][3] += FH_KRYSTAL_PALM_Z;
+    PSMTXConcat((MtxPtr)k5, rel, (MtxPtr)out);
+    return 1;
+}
+
 static void objRenderChild(GameObject* child, GameObject* parent, u8 isShadow) {
     f32 res[3];
     MatrixTransform blk;
@@ -3023,6 +3055,7 @@ static void objRenderChild(GameObject* child, GameObject* parent, u8 isShadow) {
     int off;
     int stowedKrystal = 0;
     int gripJoint = -1;
+    int attachJoint = -1;
     f32 gripOff[3] = {0.0f, 0.0f, 0.0f};
     f32* mtx;
     if (child->anim.rootMotionScale == 0.0f) {
@@ -3038,6 +3071,7 @@ static void objRenderChild(GameObject* child, GameObject* parent, u8 isShadow) {
         off = (child->objectFlags & 7) * 0x18;
         ent = (ObjAttachPoint*)(tbl + off);
         j = ent->joints[OBJPRINT_ACTIVE_BANK_INDEX(parent)];
+        attachJoint = j;
         blk.x = *(f32*)(off + (char*)tbl);
         blk.y = ent->pos[1];
         blk.z = ent->pos[2];
@@ -3099,10 +3133,18 @@ static void objRenderChild(GameObject* child, GameObject* parent, u8 isShadow) {
         blk.rotY = pr->rot[1];
         blk.rotZ = pr->rot[2];
         setMatrixFromObjectTransposed(&blk, m2);
-        PSMTXConcat((MtxPtr)mtx, (MtxPtr)m2, (MtxPtr)m2);
-        if (child == gPlayerPathObject && !stowedKrystal && fhKrystalIsActive((void*)parent)) {
-            fhKrystalStaffUpright(parent, m2, isShadow == 0);
-            fhKrystalStaffAimSlot(parent, child, gripJoint, gripOff, m2, isShadow == 0);
+        {
+            f32 local[16];
+            int q;
+            for (q = 0; q < 12; q++) {
+                local[q] = m2[q];
+            }
+            PSMTXConcat((MtxPtr)mtx, (MtxPtr)m2, (MtxPtr)m2);
+            if (child == gPlayerPathObject && !stowedKrystal && fhKrystalIsActive((void*)parent)) {
+                fhKrystalFoxStaffPose(parent, attachJoint, local, m2);
+                fhKrystalStaffUpright(parent, m2, isShadow == 0);
+                fhKrystalStaffAimSlot(parent, child, gripJoint, gripOff, m2, isShadow == 0);
+            }
         }
     }
     if (isShadow == 0) {

@@ -703,6 +703,59 @@ int fhKrystalFoxJointDelta(void* parentPtr, int joint, f32* outDelta) {
     return fhKrystalChainDelta(joint, rootMtx, outDelta);
 }
 
+/* Pose Fox's own skeleton with Krystal's current animation state (she plays Fox's animations), so props
+   in her hand can copy exactly where they sit in his. Fox's model is kept, unrendered, during the swap; its
+   own animation state is saved and restored around the evaluation. */
+void ObjModel_UpdateAnimMatrices(ObjModel* model, ModelFileHeader* blend, GameObject* obj, f32* dst);
+static int sFhFoxPoseValid;
+int fhKrystalPoseFox(void* objPtr) {
+    GameObject* obj = (GameObject*)objPtr;
+    ObjModel* fox = sFhKrystalSavedModel;
+    ObjModel* kr = sFhKrystalModel;
+    ObjAnimState sa, sb;
+    f32 wm[16];
+    sFhFoxPoseValid = 0;
+    if (!fhKrystalIsActive(obj) || fox == NULL || kr == NULL || fox->file == NULL || fox->animStateA == NULL ||
+        kr->animStateA == NULL || fox->file->jointCount != kr->file->jointCount || fox->file->animationCount == 0) {
+        return 0;
+    }
+    sa = *fox->animStateA;
+    if (fox->animStateB != NULL) {
+        sb = *fox->animStateB;
+    }
+    fhKrystalCopyAnimState(kr, fox);
+    Obj_BuildWorldTransformMatrix(obj, wm, 0);
+    ObjModel_UpdateAnimMatrices(fox, fox->file, obj, wm);
+    *fox->animStateA = sa;
+    if (fox->animStateB != NULL) {
+        *fox->animStateB = sb;
+    }
+    sFhFoxPoseValid = 1;
+    return 1;
+}
+/* 1 if joint is `ancestor` or hangs below it in Krystal's skeleton (e.g. a finger under the hand). */
+int fhKrystalJointUnder(int joint, int ancestor) {
+    ModelFileHeader* f;
+    int guard;
+    if (sFhKrystalModel == NULL || (f = sFhKrystalModel->file) == NULL || f->jointData == NULL) {
+        return 0;
+    }
+    for (guard = 0; joint >= 0 && joint < (int)f->jointCount && guard < 64; guard++) {
+        if (joint == ancestor) {
+            return 1;
+        }
+        joint = ((const ModelBone*)(f->jointData + joint * sizeof(ModelBone)))->parent;
+    }
+    return 0;
+}
+const f32* fhKrystalFoxPosedJoint(int joint) {
+    if (!sFhFoxPoseValid || sFhKrystalSavedModel == NULL || joint < 0 ||
+        joint >= (int)sFhKrystalSavedModel->file->jointCount) {
+        return NULL;
+    }
+    return (const f32*)ObjModel_GetJointMatrix((u8*)sFhKrystalSavedModel, joint);
+}
+
 int fhKrystalFingerGripDelta(int joint, int upTo, f32* outDelta) {
     ModelFileHeader* kf;
     ModelFileHeader* ff;
@@ -772,6 +825,33 @@ static int fhKrystalJointForKey(GameObject* obj, int key) {
         }
     }
     return -1;
+}
+
+/* Cutscene cameras are placed for Fox's head. As Krystal, move the camera by (her head - Fox's head) so her
+   head sits in frame exactly where his would (fixes her head clipping/out of frame in the item pickup). */
+int fhKrystalSeqCameraShift(f32* out) {
+    GameObject* obj = sFhKrystalOwner;
+    f32 rootMtx[16];
+    f32 d[3];
+    int head;
+    if (obj == NULL || getCurSeqNo() == 0 || !fhKrystalIsActive(obj)) {
+        return 0;
+    }
+    head = fhKrystalJointForKey(obj, 9);
+    if (head < 0) {
+        return 0;
+    }
+    Obj_BuildWorldTransformMatrix(obj, rootMtx, 0);
+    if (!fhKrystalChainDelta(head, rootMtx, d)) {
+        return 0;
+    }
+    out[0] = -d[0];
+    out[1] = -d[1];
+    out[2] = -d[2];
+    if (out[0] * out[0] + out[1] * out[1] + out[2] * out[2] > 40.0f * 40.0f) {
+        return 0; /* implausible: leave the camera alone */
+    }
+    return 1;
 }
 
 extern GameObject* gPlayerPathObject;

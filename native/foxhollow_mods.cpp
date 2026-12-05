@@ -1,3 +1,13 @@
+#if defined(__ANDROID__)
+#include <cerrno>
+#include <unistd.h>
+#include <sys/mman.h>
+#include <android/log.h>
+#define FH_MODLOG(...) __android_log_print(ANDROID_LOG_INFO, "fhmods", __VA_ARGS__)
+#else
+#define FH_MODLOG(...) ((void)0)
+#endif
+#include <atomic>
 #include "foxhollow_mods.h"
 
 #include "foxhollow_mod_api.h"
@@ -388,6 +398,7 @@ void host_log(FhMod* mod, FhLogLevel level, const char* message) {
   const char* tag = level == FH_LOG_ERROR ? "error" : (level == FH_LOG_WARN ? "warn" : "info");
   std::fprintf(stderr, "foxhollow: mods: [%s] %s: %s\n", reinterpret_cast<NativeMod*>(mod)->id.c_str(), tag,
                message != nullptr ? message : "");
+  FH_MODLOG("[%s] %s: %s", reinterpret_cast<NativeMod*>(mod)->id.c_str(), tag, message != nullptr ? message : "");
 }
 
 uint64_t host_frame_count(FhMod*) { return sFrameCount; }
@@ -624,6 +635,7 @@ void load_native(const ModEntry& mod) {
   native->handle = open_library(path_to_utf8(libraryPath), openError);
   if (native->handle == nullptr) {
     std::fprintf(stderr, "foxhollow: mods: %s: %s\n", mod.id.c_str(), openError.c_str());
+    FH_MODLOG("%s: open failed: %s", mod.id.c_str(), openError.c_str());
     return;
   }
 
@@ -651,9 +663,11 @@ void load_native(const ModEntry& mod) {
   }
 
   NativeMod* raw = native.get();
+  FH_MODLOG("%s: loaded native, config_changed=%d update=%d", mod.id.c_str(), native->configChanged != nullptr, native->update != nullptr);
   sNativeMods.push_back(std::move(native));
   if (initialize(reinterpret_cast<FhMod*>(raw), &sHost) != FH_MOD_OK) {
     std::fprintf(stderr, "foxhollow: mods: %s: fh_mod_initialize failed\n", mod.id.c_str());
+    FH_MODLOG("%s: fh_mod_initialize failed", mod.id.c_str());
     raw->update = nullptr;
     raw->configChanged = nullptr;
     raw->draw = nullptr;
@@ -993,11 +1007,57 @@ void register_overlays(std::vector<OverlayEntry>& collected) {
   sOverlayRegistered = true;
 }
 
+/* The bundled HD pack is kept apart from the other texture groups so the in-game menu can switch it
+   (FOXHOLLOW_HD_TEXTURES=0 at launch = installed but not registered). Requests come from the UI thread and
+   are applied on the game thread in fhModsUpdate. Textures already on screen swap at the next area load. */
+constexpr const char* kHdModId = "com.marcelus.hd-textures";
+fs::path sHdRoot;
+int32_t sHdPriority = 0;
+aurora::texture::ReplacementGroup sHdGroup;
+bool sHdRegistered = false;
+std::atomic<int> sHdRequest{-1};
+
+void apply_hd_request() {
+  const int want = sHdRequest.exchange(-1);
+  if (want < 0 || sHdRoot.empty()) {
+    return;
+  }
+  if (want == 0 && sHdRegistered) {
+    aurora::texture::unregister_replacements(sHdGroup);
+    sHdGroup = {};
+    sHdRegistered = false;
+    std::fprintf(stderr, "foxhollow: mods: HD textures off\n");
+  } else if (want == 1 && !sHdRegistered) {
+    std::error_code error;
+    if (!fs::is_directory(sHdRoot, error)) {
+      return;
+    }
+    aurora::texture::ReplacementOptions options{};
+    options.priority = sHdPriority;
+    sHdGroup = aurora::texture::load_replacement_directory(sHdRoot, options);
+    sHdRegistered = true;
+    std::fprintf(stderr, "foxhollow: mods: HD textures on (%zu)\n", sHdGroup.registrations.size());
+  }
+}
+
 size_t register_textures(const ModEntry& mod, int32_t priority) {
   const fs::path texturesRoot = mod.root / "textures";
   std::error_code error;
   if (!fs::is_directory(texturesRoot, error)) {
     return 0;
+  }
+  if (mod.id == kHdModId) {
+    sHdRoot = texturesRoot;
+    sHdPriority = priority;
+    const char* hd = std::getenv("FOXHOLLOW_HD_TEXTURES");
+    if (hd != nullptr && hd[0] == '0') {
+      return 0;
+    }
+    aurora::texture::ReplacementOptions hdOptions{};
+    hdOptions.priority = priority;
+    sHdGroup = aurora::texture::load_replacement_directory(texturesRoot, hdOptions);
+    sHdRegistered = true;
+    return sHdGroup.registrations.size();
   }
 
   aurora::texture::ReplacementOptions options{};
@@ -1032,10 +1092,14 @@ extern "C" void fhModsInit(int argc, char** argv, const char* userPath) {
     return;
   }
 
+
   fh::net::session_init(std::getenv("FOXHOLLOW_MULTIPLAYER"));
 
   if (const char* configPath = std::getenv("FOXHOLLOW_MOD_CONFIG"); configPath != nullptr && *configPath != '\0') {
     sConfigPath = configPath;
+    load_config();
+  } else if (userPath != nullptr && *userPath != '\0') {
+    sConfigPath = std::string(userPath) + "/mod_config.json";
     load_config();
   }
 
@@ -1057,12 +1121,16 @@ extern "C" void fhModsInit(int argc, char** argv, const char* userPath) {
     fhUiInit();
     sUiStarted = true;
   }
+  FH_MODLOG("%zu mod(s), %zu natives, config=%s", mods.size(), sNativeMods.size(), sConfigPath.c_str());
   std::fprintf(stderr, "foxhollow: mods: %zu mod(s), %zu overlay file(s), %zu texture replacement(s) from %s\n",
                mods.size(), sOverlayFiles.size(), textureCount, path_to_utf8(root).c_str());
 }
 
+extern "C" void fhModsSetHdTextures(int on) { sHdRequest.store(on ? 1 : 0); }
+
 extern "C" void fhModsUpdate(void) {
   ++sFrameCount;
+  apply_hd_request();
   update_session();
   if (sFrameCount % kConfigPollFrames == 0 && load_config()) {
     for (const auto& native : sNativeMods) {
@@ -1072,6 +1140,7 @@ extern "C" void fhModsUpdate(void) {
       }
 
       native->snapshot = std::move(values);
+      FH_MODLOG("%s: config -> %s", native->id.c_str(), native->snapshot.dump().c_str());
       if (native->configChanged != nullptr) {
         native->configChanged(reinterpret_cast<FhMod*>(native.get()));
       }
@@ -1129,6 +1198,11 @@ extern "C" void fhModsShutdown(void) {
     aurora::texture::unregister_replacements(group);
   }
   sTextureGroups.clear();
+  if (sHdRegistered) {
+    aurora::texture::unregister_replacements(sHdGroup);
+    sHdGroup = {};
+    sHdRegistered = false;
+  }
 
   if (sOverlayRegistered) {
     aurora_dvd_overlay_files(nullptr, 0, nullptr);

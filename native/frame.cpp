@@ -35,6 +35,11 @@
 #include <tracy/Tracy.hpp>
 #include <magic_enum.hpp>
 
+#if defined(__ANDROID__)
+// Defined in the game's main.c (Android ADPF frame-work reporting); weak so other hosts link without it.
+extern "C" void fhAdpfReportFrame(int64_t workNs) __attribute__((weak));
+#endif
+
 namespace aurora::gfx {
 using namespace detail;
 using webgpu::g_device;
@@ -675,6 +680,11 @@ void end_frame(EndFrameCallback callback) {
     update_ema(g_cpuFrameTimeNs, duration_ns(cpuFrameTime));
     const double cpuFrameTimeMs = std::chrono::duration<double, std::milli>{cpuFrameTime}.count();
     TracyPlot("aurora: cpuFrameTimeMs", cpuFrameTimeMs);
+#if defined(__ANDROID__)
+    if (fhAdpfReportFrame != nullptr) {
+      fhAdpfReportFrame(duration_ns(cpuFrameTime));
+    }
+#endif
   }
   const auto recorded = end_recording();
   auto& frame = *recorded.packet;

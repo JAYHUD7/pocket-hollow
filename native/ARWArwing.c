@@ -148,6 +148,14 @@ void arwarwing_readControls(GameObject* obj, ArwingState* state) {
     debugPrintSetColor(0xff, 0xff, 0xff, 0xff);
     aw->stickX = (f32)padGetStickX(0) / 72.0f;
     aw->stickY = (f32)(fhConfigInvertArwingY() ? -padGetStickY(0) : padGetStickY(0)) / 72.0f;
+    {
+        float gx, gy;
+        fhGyroAim(&gx, &gy);
+        aw->stickX += gx;
+        aw->stickY += gy;
+        aw->stickX = aw->stickX > 1.0f ? 1.0f : (aw->stickX < -1.0f ? -1.0f : aw->stickX);
+        aw->stickY = aw->stickY > 1.0f ? 1.0f : (aw->stickY < -1.0f ? -1.0f : aw->stickY);
+    }
     if (aw->damageFlashTimer > 0.0f) {
         f32 zero = 0.0f;
         knockX = -aw->knockVelX;

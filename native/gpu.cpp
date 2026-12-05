@@ -1,3 +1,4 @@
+#include <cstring>
 #include "gpu.hpp"
 
 #include <algorithm>
@@ -38,6 +39,7 @@ namespace aurora::gfx {
 void clear_offscreen_cache();
 } // namespace aurora::gfx
 
+extern "C" void aurora_fh_set_fsr(int on);
 namespace aurora::webgpu {
 static Module Log("aurora::gpu");
 
@@ -59,6 +61,20 @@ wgpu::BindGroup g_CopyBindGroup;
 static AuroraSampler g_Resampler = SAMPLER_BILINEAR;
 static wgpu::BindGroupLayout g_ResampleBindGroupLayout;
 static wgpu::RenderPipeline g_ResamplePipeline;
+static wgpu::RenderPipeline g_ResampleEasuPipeline;
+static wgpu::RenderPipeline g_ResampleRcasPipeline;
+static TextureWithSampler g_fsrEasuBuffer;
+// FSR on/off: starts from FOXHOLLOW_UPSCALER, can be flipped live from the in-game menu.
+static std::atomic<int> g_fhFsr{-1};
+static bool fh_fsr_enabled() noexcept {
+  int v = g_fhFsr.load(std::memory_order_relaxed);
+  if (v < 0) {
+    const char* e = std::getenv("FOXHOLLOW_UPSCALER");
+    v = e == nullptr ? 0 : (std::strcmp(e, "fsr") == 0 ? 1 : (std::strcmp(e, "lite") == 0 ? 2 : 0));
+    g_fhFsr.store(v, std::memory_order_relaxed);
+  }
+  return v != 0;
+}
 static wgpu::Buffer g_ResampleUniformBuffer;
 static TextureWithSampler g_resampledFrameBuffer;
 
@@ -100,6 +116,10 @@ struct ResampleUniformBlock {
   uint32_t samplerMode = 0;
   float frameWidth = 0.f;
   float frameHeight = 0.f;
+  float rcasSharpness = 0.f;  // FSR RCAS: exp2(-stops)
+  float easuCon[16] = {};     // FSR EASU con0..con3
+  float origin[2] = {};       // target-pixel origin of the drawn area (non-zero when drawing straight into the letterboxed swapchain)
+  float pad[2] = {};
 };
 
 constexpr std::string_view resampleShaderSource = R"(
@@ -107,6 +127,13 @@ struct Uniforms {
     sampler_mode: u32,
     frame_width: f32,
     frame_height: f32,
+    rcas_sharpness: f32,
+    con0: vec4<f32>,
+    con1: vec4<f32>,
+    con2: vec4<f32>,
+    con3: vec4<f32>,
+    origin: vec2<f32>,
+    pad: vec2<f32>,
 };
 
 struct VertexOutput {
@@ -186,11 +213,238 @@ fn sample_area(frag_position: vec4<f32>) -> vec4<f32> {
 
 // END AREA SAMPLER REGION
 
+// BEGIN FSR 1 REGION
+// Port of AMD FidelityFX Super Resolution 1.0 (EASU upscale + RCAS sharpen), ffx_fsr1.h, MIT license.
+// Copyright (c) 2021 Advanced Micro Devices, Inc. All rights reserved.
+
+fn fsr_luma(c: vec3<f32>) -> f32 { return c.b * 0.5 + (c.r * 0.5 + c.g); }
+
+fn easu_set(dir: ptr<function, vec2<f32>>, len: ptr<function, f32>, w: f32,
+            lA: f32, lB: f32, lC: f32, lD: f32, lE: f32) {
+    let dc = lD - lC;
+    let cb = lC - lB;
+    var lenX = 1.0 / max(max(abs(dc), abs(cb)), 1.0 / 32768.0);
+    let dirX = lD - lB;
+    (*dir).x += dirX * w;
+    lenX = clamp(abs(dirX) * lenX, 0.0, 1.0);
+    lenX *= lenX;
+    *len += lenX * w;
+    let ec = lE - lC;
+    let ca = lC - lA;
+    var lenY = 1.0 / max(max(abs(ec), abs(ca)), 1.0 / 32768.0);
+    let dirY = lE - lA;
+    (*dir).y += dirY * w;
+    lenY = clamp(abs(dirY) * lenY, 0.0, 1.0);
+    lenY *= lenY;
+    *len += lenY * w;
+}
+
+fn easu_tap(aC: ptr<function, vec3<f32>>, aW: ptr<function, f32>, off: vec2<f32>, dir: vec2<f32>,
+            len: vec2<f32>, lob: f32, clp: f32, c: vec3<f32>) {
+    var v = vec2<f32>(off.x * dir.x + off.y * dir.y, off.x * (-dir.y) + off.y * dir.x);
+    v *= len;
+    let d2 = min(v.x * v.x + v.y * v.y, clp);
+    var wB = (2.0 / 5.0) * d2 - 1.0;
+    var wA = lob * d2 - 1.0;
+    wB *= wB;
+    wA *= wA;
+    wB = (25.0 / 16.0) * wB - (25.0 / 16.0 - 1.0);
+    let w = wB * wA;
+    *aC += c * w;
+    *aW += w;
+}
+
+@fragment
+fn fs_easu(in: VertexOutput) -> @location(0) vec4<f32> {
+    let ip = floor(in.position.xy);
+    var pp = ip * uniforms.con0.xy + uniforms.con0.zw;
+    let fp = floor(pp);
+    pp -= fp;
+    let p0 = fp * uniforms.con1.xy + uniforms.con1.zw;
+    let p1 = p0 + uniforms.con2.xy;
+    let p2 = p0 + uniforms.con2.zw;
+    let p3 = p0 + uniforms.con3.xy;
+    let bczzR = textureGather(0, t, s, p0);
+    let bczzG = textureGather(1, t, s, p0);
+    let bczzB = textureGather(2, t, s, p0);
+    let ijfeR = textureGather(0, t, s, p1);
+    let ijfeG = textureGather(1, t, s, p1);
+    let ijfeB = textureGather(2, t, s, p1);
+    let klhgR = textureGather(0, t, s, p2);
+    let klhgG = textureGather(1, t, s, p2);
+    let klhgB = textureGather(2, t, s, p2);
+    let zzonR = textureGather(0, t, s, p3);
+    let zzonG = textureGather(1, t, s, p3);
+    let zzonB = textureGather(2, t, s, p3);
+    let bczzL = bczzB * 0.5 + (bczzR * 0.5 + bczzG);
+    let ijfeL = ijfeB * 0.5 + (ijfeR * 0.5 + ijfeG);
+    let klhgL = klhgB * 0.5 + (klhgR * 0.5 + klhgG);
+    let zzonL = zzonB * 0.5 + (zzonR * 0.5 + zzonG);
+    let bL = bczzL.x; let cL = bczzL.y;
+    let iL = ijfeL.x; let jL = ijfeL.y; let fL = ijfeL.z; let eL = ijfeL.w;
+    let kL = klhgL.x; let lL = klhgL.y; let hL = klhgL.z; let gL = klhgL.w;
+    let oL = zzonL.z; let nL = zzonL.w;
+
+    var dir = vec2<f32>(0.0);
+    var len = 0.0;
+    easu_set(&dir, &len, (1.0 - pp.x) * (1.0 - pp.y), bL, eL, fL, gL, jL);
+    easu_set(&dir, &len, pp.x * (1.0 - pp.y), cL, fL, gL, hL, kL);
+    easu_set(&dir, &len, (1.0 - pp.x) * pp.y, fL, iL, jL, kL, nL);
+    easu_set(&dir, &len, pp.x * pp.y, gL, jL, kL, lL, oL);
+
+    let dir2 = dir * dir;
+    var dirR = dir2.x + dir2.y;
+    let zro = dirR < (1.0 / 32768.0);
+    dirR = select(inverseSqrt(dirR), 1.0, zro);
+    dir.x = select(dir.x, 1.0, zro);
+    dir *= vec2<f32>(dirR);
+    len = len * 0.5;
+    len *= len;
+    let stretch = (dir.x * dir.x + dir.y * dir.y) / max(abs(dir.x), abs(dir.y));
+    let len2 = vec2<f32>(1.0 + (stretch - 1.0) * len, 1.0 - 0.5 * len);
+    let lob = 0.5 + ((1.0 / 4.0 - 0.04) - 0.5) * len;
+    let clp = 1.0 / lob;
+
+    let bC = vec3<f32>(bczzR.x, bczzG.x, bczzB.x);
+    let cC = vec3<f32>(bczzR.y, bczzG.y, bczzB.y);
+    let iC = vec3<f32>(ijfeR.x, ijfeG.x, ijfeB.x);
+    let jC = vec3<f32>(ijfeR.y, ijfeG.y, ijfeB.y);
+    let fC = vec3<f32>(ijfeR.z, ijfeG.z, ijfeB.z);
+    let eC = vec3<f32>(ijfeR.w, ijfeG.w, ijfeB.w);
+    let kC = vec3<f32>(klhgR.x, klhgG.x, klhgB.x);
+    let lC = vec3<f32>(klhgR.y, klhgG.y, klhgB.y);
+    let hC = vec3<f32>(klhgR.z, klhgG.z, klhgB.z);
+    let gC = vec3<f32>(klhgR.w, klhgG.w, klhgB.w);
+    let oC = vec3<f32>(zzonR.z, zzonG.z, zzonB.z);
+    let nC = vec3<f32>(zzonR.w, zzonG.w, zzonB.w);
+
+    let min4 = min(min(fC, gC), min(jC, kC));
+    let max4 = max(max(fC, gC), max(jC, kC));
+    var aC = vec3<f32>(0.0);
+    var aW = 0.0;
+    easu_tap(&aC, &aW, vec2<f32>(0.0, -1.0) - pp, dir, len2, lob, clp, bC);
+    easu_tap(&aC, &aW, vec2<f32>(1.0, -1.0) - pp, dir, len2, lob, clp, cC);
+    easu_tap(&aC, &aW, vec2<f32>(-1.0, 1.0) - pp, dir, len2, lob, clp, iC);
+    easu_tap(&aC, &aW, vec2<f32>(0.0, 1.0) - pp, dir, len2, lob, clp, jC);
+    easu_tap(&aC, &aW, vec2<f32>(0.0, 0.0) - pp, dir, len2, lob, clp, fC);
+    easu_tap(&aC, &aW, vec2<f32>(-1.0, 0.0) - pp, dir, len2, lob, clp, eC);
+    easu_tap(&aC, &aW, vec2<f32>(1.0, 1.0) - pp, dir, len2, lob, clp, kC);
+    easu_tap(&aC, &aW, vec2<f32>(2.0, 1.0) - pp, dir, len2, lob, clp, lC);
+    easu_tap(&aC, &aW, vec2<f32>(2.0, 0.0) - pp, dir, len2, lob, clp, hC);
+    easu_tap(&aC, &aW, vec2<f32>(1.0, 0.0) - pp, dir, len2, lob, clp, gC);
+    easu_tap(&aC, &aW, vec2<f32>(1.0, 2.0) - pp, dir, len2, lob, clp, oC);
+    easu_tap(&aC, &aW, vec2<f32>(0.0, 2.0) - pp, dir, len2, lob, clp, nC);
+    let pix = min(max4, max(min4, aC / max(aW, 1e-6)));
+    return vec4<f32>(pix, 1.0);
+}
+
+fn rcas_load(p: vec2<i32>) -> vec3<f32> {
+    let maxc = vec2<i32>(textureDimensions(t)) - vec2<i32>(1, 1);
+    return textureLoad(t, clamp(p, vec2<i32>(0, 0), maxc), 0).rgb;
+}
+
+@fragment
+fn fs_rcas(in: VertexOutput) -> @location(0) vec4<f32> {
+    let sp = vec2<i32>(floor(in.position.xy));
+    let b = rcas_load(sp + vec2<i32>(0, -1));
+    let d = rcas_load(sp + vec2<i32>(-1, 0));
+    let e = rcas_load(sp);
+    let f = rcas_load(sp + vec2<i32>(1, 0));
+    let h = rcas_load(sp + vec2<i32>(0, 1));
+    let bL = fsr_luma(b); let dL = fsr_luma(d); let eL = fsr_luma(e); let fL = fsr_luma(f); let hL = fsr_luma(h);
+    // Noise detection: soften the sharpening on grain/dither so it isn't amplified.
+    var nz = 0.25 * bL + 0.25 * dL + 0.25 * fL + 0.25 * hL - eL;
+    let rangeL = max(max(max(bL, dL), max(eL, fL)), hL) - min(min(min(bL, dL), min(eL, fL)), hL);
+    nz = clamp(abs(nz) / max(rangeL, 1e-5), 0.0, 1.0);
+    nz = -0.5 * nz + 1.0;
+    let mn4 = min(min(b, d), min(f, h));
+    let mx4 = max(max(b, d), max(f, h));
+    let hitMin = min(mn4, e) / max(4.0 * mx4, vec3<f32>(1e-5));
+    let hitMax = (1.0 - max(mx4, e)) / min(4.0 * mn4 - 4.0, vec3<f32>(-1e-5));
+    let lobeRGB = max(-hitMin, hitMax);
+    var lobe = max(-(0.25 - 1.0 / 16.0), min(max(max(lobeRGB.r, lobeRGB.g), lobeRGB.b), 0.0)) * uniforms.rcas_sharpness;
+    lobe *= nz;
+    let pix = (lobe * b + lobe * d + lobe * h + lobe * f + e) / (4.0 * lobe + 1.0);
+    return vec4<f32>(pix, 1.0);
+}
+
+// END FSR 1 REGION
+
+// BEGIN SGSR REGION
+// Single-pass edge-adaptive upscaler in the style of Snapdragon Game Super Resolution v1 (Qualcomm, BSD-3-Clause):
+// bilinear base + a 12-tap Lanczos-like correction of the luma (green) channel, only on edges. One full-screen pass,
+// 1 bilinear sample + up to 5 single-channel gathers, so it costs about what plain bilinear does on Adreno/Mali.
+// con0 = (1/inW, 1/inH, inW, inH). Gather components (WebGPU): x=(u0,v1) y=(u1,v1) z=(u1,v0) w=(u0,v0).
+fn sgsr_w(dx: f32, dy: f32, c: f32, stdv: f32) -> vec2<f32> {
+    let x = (dx * dx + dy * dy) * 0.55 + clamp(abs(c) * stdv, 0.0, 1.0);
+    var wA = x - 4.0;
+    let wB = x * wA - wA;
+    wA *= wA;
+    let w = wB * wA;
+    return vec2<f32>(w, w * c);
+}
+
+@fragment
+fn fs_sgsr(in: VertexOutput) -> @location(0) vec4<f32> {
+    let texel = uniforms.con0.xy;
+    let size = uniforms.con0.zw;
+    let uv = (in.position.xy - uniforms.origin) / vec2<f32>(uniforms.frame_width, uniforms.frame_height);
+    var rgb = textureSampleLevel(t, s, uv, 0.0).rgb;
+    let src = uv * size - vec2<f32>(0.5, 0.5);
+    let ip = floor(src);
+    let f = src - ip;
+    // inner 2x2: q.w=(0,0) q.z=(1,0) q.x=(0,1) q.y=(1,1)
+    let q = textureGather(1, t, s, (ip + vec2<f32>(1.0, 1.0)) * texel);
+    let qmax = max(max(q.x, q.y), max(q.z, q.w));
+    let qmin = min(min(q.x, q.y), min(q.z, q.w));
+    if (uniforms.pad.x > 1.5) {
+        // Lite: push the bilinear result away from the 2x2 mean (unsharp), never past the 2x2 min/max: no halos.
+        let m = (q.x + q.y + q.z + q.w) * 0.25;
+        let dl = clamp((rgb.g - m) * 0.9, qmin - rgb.g, qmax - rgb.g);
+        return vec4<f32>(clamp(rgb + vec3<f32>(dl), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+    }
+    if (qmax - qmin <= 8.0 / 255.0) {
+        return vec4<f32>(rgb, 1.0);  // flat area: bilinear is already right
+    }
+    let L = textureGather(1, t, s, (ip + vec2<f32>(0.0, 1.0)) * texel);  // x=(-1,1) w=(-1,0)
+    let R = textureGather(1, t, s, (ip + vec2<f32>(2.0, 1.0)) * texel);  // y=(2,1)  z=(2,0)
+    let U = textureGather(1, t, s, (ip + vec2<f32>(1.0, 0.0)) * texel);  // z=(1,-1) w=(0,-1)
+    let D = textureGather(1, t, s, (ip + vec2<f32>(1.0, 2.0)) * texel);  // x=(0,2)  y=(1,2)
+    let mean = (q.x + q.y + q.z + q.w) * 0.25;
+    let i00 = q.w - mean; let i10 = q.z - mean; let i01 = q.x - mean; let i11 = q.y - mean;
+    let l0 = L.w - mean; let l1 = L.x - mean; let r0 = R.z - mean; let r1 = R.y - mean;
+    let u0 = U.w - mean; let u1 = U.z - mean; let d0 = D.x - mean; let d1 = D.y - mean;
+    let sum = abs(i00) + abs(i10) + abs(i01) + abs(i11) + abs(l0) + abs(l1) + abs(r0) + abs(r1) +
+              abs(u0) + abs(u1) + abs(d0) + abs(d1);
+    let sm = 10.14185 / max(sum, 1e-5);
+    let stdv = sm * sm;
+    var a = sgsr_w(0.0 - f.x, 0.0 - f.y, i00, stdv);
+    a += sgsr_w(1.0 - f.x, 0.0 - f.y, i10, stdv);
+    a += sgsr_w(0.0 - f.x, 1.0 - f.y, i01, stdv);
+    a += sgsr_w(1.0 - f.x, 1.0 - f.y, i11, stdv);
+    a += sgsr_w(-1.0 - f.x, 0.0 - f.y, l0, stdv);
+    a += sgsr_w(-1.0 - f.x, 1.0 - f.y, l1, stdv);
+    a += sgsr_w(2.0 - f.x, 0.0 - f.y, r0, stdv);
+    a += sgsr_w(2.0 - f.x, 1.0 - f.y, r1, stdv);
+    a += sgsr_w(0.0 - f.x, -1.0 - f.y, u0, stdv);
+    a += sgsr_w(1.0 - f.x, -1.0 - f.y, u1, stdv);
+    a += sgsr_w(0.0 - f.x, 2.0 - f.y, d0, stdv);
+    a += sgsr_w(1.0 - f.x, 2.0 - f.y, d1, stdv);
+    if (abs(a.x) < 1e-5) {
+        return vec4<f32>(rgb, 1.0);
+    }
+    let finalY = clamp(uniforms.rcas_sharpness * (a.y / a.x), qmin - mean, qmax - mean);
+    let delta = clamp(finalY - (rgb.g - mean), -23.0 / 255.0, 23.0 / 255.0);
+    rgb = clamp(rgb + vec3<f32>(delta), vec3<f32>(0.0), vec3<f32>(1.0));
+    return vec4<f32>(rgb, 1.0);
+}
+// END SGSR REGION
+
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     var color = textureSample(t, s, in.uv);
     if (uniforms.sampler_mode == 1u) {
-        color = sample_area(in.position);
+        color = sample_area(in.position - vec4<f32>(uniforms.origin, 0.0, 0.0));
     }
     return vec4(color.rgb, 1.0);
 }
@@ -649,6 +903,18 @@ void create_resample_pipeline() {
       .fragment = &fragmentState,
   };
   g_ResamplePipeline = g_device.CreateRenderPipeline(&pipelineDescriptor);
+  {
+    // FSR 1 upscaler passes (used only when FOXHOLLOW_UPSCALER=fsr and the frame is upscaled).
+    auto fsrFragment = fragmentState;
+    auto fsrDescriptor = pipelineDescriptor;
+    fsrDescriptor.fragment = &fsrFragment;
+    fsrFragment.entryPoint = "fs_sgsr";
+    fsrDescriptor.label = "Present SGSR Pipeline";
+    g_ResampleEasuPipeline = g_device.CreateRenderPipeline(&fsrDescriptor);
+    fsrFragment.entryPoint = "fs_rcas";
+    fsrDescriptor.label = "Present FSR RCAS Pipeline";
+    g_ResampleRcasPipeline = g_device.CreateRenderPipeline(&fsrDescriptor);
+  }
 
   const wgpu::BufferDescriptor uniformBufferDescriptor{
       .label = "Present Resample Uniform Buffer",
@@ -677,6 +943,60 @@ wgpu::BindGroup create_copy_bind_group(const TextureWithSampler& source) {
   return g_device.CreateBindGroup(&bindGroupDescriptor);
 }
 
+// Draws the resampled (or SGSR-upscaled) frame straight into an already-begun swapchain pass whose viewport is the
+// present viewport. Saves a full-screen write + read every frame versus resample_present_source + copy.
+bool resample_present_into(const wgpu::RenderPassEncoder& pass, const Viewport& viewport) {
+  const auto& source = present_source();
+  const uint32_t width = viewport_extent(viewport.width);
+  const uint32_t height = viewport_extent(viewport.height);
+  if (!g_ResamplePipeline || !source.view || width == 0 || height == 0) {
+    return false;
+  }
+  const bool useSgsr = fh_fsr_enabled() && g_ResampleEasuPipeline && source.size.width < width && source.size.height < height;
+  ResampleUniformBlock uniform{
+      .samplerMode = sampler_mode(g_Resampler),
+      .frameWidth = static_cast<float>(width),
+      .frameHeight = static_cast<float>(height),
+  };
+  uniform.pad[0] = static_cast<float>(g_fhFsr.load(std::memory_order_relaxed));
+  uniform.origin[0] = std::floor(viewport.left);
+  uniform.origin[1] = std::floor(viewport.top);
+  if (useSgsr) {
+    const float inW = static_cast<float>(source.size.width);
+    const float inH = static_cast<float>(source.size.height);
+    uniform.easuCon[0] = 1.f / inW;
+    uniform.easuCon[1] = 1.f / inH;
+    uniform.easuCon[2] = inW;
+    uniform.easuCon[3] = inH;
+    uniform.rcasSharpness = 2.0f;
+  }
+  g_queue.WriteBuffer(g_ResampleUniformBuffer, 0, &uniform, sizeof(uniform));
+  const std::array bindGroupEntries{
+      wgpu::BindGroupEntry{
+          .binding = 0,
+          .buffer = g_ResampleUniformBuffer,
+          .size = AURORA_ALIGN(sizeof(ResampleUniformBlock), 16),
+      },
+      wgpu::BindGroupEntry{
+          .binding = 1,
+          .sampler = source.sampler,
+      },
+      wgpu::BindGroupEntry{
+          .binding = 2,
+          .textureView = source.view,
+      },
+  };
+  const wgpu::BindGroupDescriptor bindGroupDescriptor{
+      .layout = g_ResampleBindGroupLayout,
+      .entryCount = bindGroupEntries.size(),
+      .entries = bindGroupEntries.data(),
+  };
+  pass.SetPipeline(useSgsr ? g_ResampleEasuPipeline : g_ResamplePipeline);
+  pass.SetBindGroup(0, g_device.CreateBindGroup(&bindGroupDescriptor), 0, nullptr);
+  pass.Draw(3);
+  return true;
+}
+
 const TextureWithSampler& resample_present_source(const wgpu::CommandEncoder& encoder, const Viewport& viewport) {
   const auto& source = present_source();
   const uint32_t width = viewport_extent(viewport.width);
@@ -686,11 +1006,31 @@ const TextureWithSampler& resample_present_source(const wgpu::CommandEncoder& en
     g_resampledFrameBuffer = create_render_texture(width, height, false);
   }
 
-  const ResampleUniformBlock uniform{
+  const bool fsrEnabled = fh_fsr_enabled();
+  // FSR only helps when the frame is being enlarged; downscaling keeps the normal path.
+  const bool useFsr = fsrEnabled && g_ResampleEasuPipeline && source.size.width < width && source.size.height < height;
+  ResampleUniformBlock uniform{
       .samplerMode = sampler_mode(g_Resampler),
       .frameWidth = static_cast<float>(width),
       .frameHeight = static_cast<float>(height),
   };
+  if (useFsr) {
+    const float inW = static_cast<float>(source.size.width);
+    const float inH = static_cast<float>(source.size.height);
+    const float outW = static_cast<float>(width);
+    const float outH = static_cast<float>(height);
+    const float con[16] = {inW / outW, inH / outH, 0.5f * inW / outW - 0.5f, 0.5f * inH / outH - 0.5f,
+                           1.f / inW,  1.f / inH,  1.f / inW,                 -1.f / inH,
+                           -1.f / inW, 2.f / inH,  1.f / inW,                 2.f / inH,
+                           0.f,        4.f / inH,  0.f,                       0.f};
+    std::memcpy(uniform.easuCon, con, sizeof(con));
+    // Single-pass SGSR: con0 = (1/inW, 1/inH, inW, inH); rcasSharpness carries the edge sharpness (SGSR default 2).
+    uniform.easuCon[0] = 1.f / inW;
+    uniform.easuCon[1] = 1.f / inH;
+    uniform.easuCon[2] = inW;
+    uniform.easuCon[3] = inH;
+    uniform.rcasSharpness = 2.0f;
+  }
   AURORA_ASSERT(gfx::render_worker::is_worker_thread(), "Present resample queue write must run on the render worker");
   g_queue.WriteBuffer(g_ResampleUniformBuffer, 0, &uniform, sizeof(uniform));
 
@@ -715,6 +1055,56 @@ const TextureWithSampler& resample_present_source(const wgpu::CommandEncoder& en
       .entries = bindGroupEntries.data(),
   };
   const auto bindGroup = g_device.CreateBindGroup(&bindGroupDescriptor);
+  if (useFsr) {
+    const auto run = [&](const wgpu::RenderPipeline& pipeline, const wgpu::BindGroup& group,
+                         const wgpu::TextureView& target, const char* label) {
+      const std::array fsrAttachments{
+          wgpu::RenderPassColorAttachment{
+              .view = target,
+              .loadOp = wgpu::LoadOp::Undefined,
+              .storeOp = wgpu::StoreOp::Store,
+          },
+      };
+      const wgpu::RenderPassDescriptor fsrPassDescriptor{
+          .label = label,
+          .colorAttachmentCount = fsrAttachments.size(),
+          .colorAttachments = fsrAttachments.data(),
+      };
+      const auto fsrPass = encoder.BeginRenderPass(&fsrPassDescriptor);
+      fsrPass.SetPipeline(pipeline);
+      fsrPass.SetBindGroup(0, group, 0, nullptr);
+      fsrPass.SetViewport(0.f, 0.f, static_cast<float>(width), static_cast<float>(height), 0.f, 1.f);
+      fsrPass.Draw(3);
+      fsrPass.End();
+    };
+    run(g_ResampleEasuPipeline, bindGroup, g_resampledFrameBuffer.view, "SGSR upscale pass");
+    return g_resampledFrameBuffer;
+#if 0  // old two-pass FSR 1 (EASU -> RCAS); kept for reference
+    const std::array rcasEntries{
+        wgpu::BindGroupEntry{
+            .binding = 0,
+            .buffer = g_ResampleUniformBuffer,
+            .size = AURORA_ALIGN(sizeof(ResampleUniformBlock), 16),
+        },
+        wgpu::BindGroupEntry{
+            .binding = 1,
+            .sampler = g_fsrEasuBuffer.sampler,
+        },
+        wgpu::BindGroupEntry{
+            .binding = 2,
+            .textureView = g_fsrEasuBuffer.view,
+        },
+    };
+    const wgpu::BindGroupDescriptor rcasGroupDescriptor{
+        .layout = g_ResampleBindGroupLayout,
+        .entryCount = rcasEntries.size(),
+        .entries = rcasEntries.data(),
+    };
+    run(g_ResampleRcasPipeline, g_device.CreateBindGroup(&rcasGroupDescriptor), g_resampledFrameBuffer.view,
+        "FSR RCAS pass");
+    return g_resampledFrameBuffer;
+#endif
+  }
 
   const std::array attachments{
       wgpu::RenderPassColorAttachment{
@@ -1128,6 +1518,9 @@ void shutdown() {
   g_ResamplePipeline = {};
   g_ResampleUniformBuffer = {};
   g_resampledFrameBuffer = {};
+  g_fsrEasuBuffer = {};
+  g_ResampleEasuPipeline = {};
+  g_ResampleRcasPipeline = {};
   g_frameBuffer = {};
   g_frameBufferResolved = {};
   g_depthBuffer = {};
@@ -1225,3 +1618,6 @@ void aurora_enable_vsync(const bool enabled) {
       aurora::webgpu::select_present_mode(aurora::webgpu::g_surfaceCapabilities);
   aurora::window::push_custom_event(aurora::window::CustomEvent::RefreshSurface);
 }
+
+// 0 = off, 1 = SGSR (edge-adaptive), 2 = lite (1 bilinear + 1 gather, clamped local-contrast sharpen)
+extern "C" void aurora_fh_set_fsr(int on) { aurora::webgpu::g_fhFsr.store(on < 0 ? 0 : (on > 2 ? 2 : on), std::memory_order_relaxed); }

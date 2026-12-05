@@ -23,6 +23,7 @@
 #include <elf.h>
 #include <fcntl.h>
 #include <link.h>
+#include <dlfcn.h>
 #include <sys/stat.h>
 #endif
 
@@ -169,6 +170,11 @@ bool unprotect_range(void* address, size_t size) {
   if (mprotect(reinterpret_cast<void*>(start), span, PROT_READ | PROT_WRITE | PROT_EXEC) == 0) {
     return true;
   }
+#if defined(__ANDROID__)
+  /* Phones with SELinux enforcing may refuse writable code. Never fall back to RW-only there: other threads
+     run code on the same page, so it would crash. The hook just fails and the mod reports it. */
+  return false;
+#endif
   return mprotect(reinterpret_cast<void*>(start), span, PROT_READ | PROT_WRITE) == 0;
 }
 
@@ -371,6 +377,24 @@ extern "C" void* fhHookResolveSymbol(const char* name) {
   if (name == nullptr || name[0] == '\0') {
     return nullptr;
   }
+#if defined(__ANDROID__)
+  /* On Android the game is libmain.so inside app_process, so /proc/self/exe is the wrong image.
+     Every symbol mods use is in libmain.so's dynamic table: look it up there. */
+  {
+    static void* sSelf = nullptr;
+    if (sSelf == nullptr) {
+      Dl_info info{};
+      if (dladdr(reinterpret_cast<void*>(&fhHookResolveSymbol), &info) != 0 && info.dli_fname != nullptr) {
+        sSelf = dlopen(info.dli_fname, RTLD_NOW | RTLD_NOLOAD);
+      }
+    }
+    if (sSelf != nullptr) {
+      if (void* p = dlsym(sSelf, name)) {
+        return p;
+      }
+    }
+  }
+#endif
 #if defined(__APPLE__)
   return resolve_in_image(std::string("_") + name);
 #else

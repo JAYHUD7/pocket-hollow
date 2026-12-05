@@ -7,14 +7,14 @@ public class LauncherActivity extends Activity {
   static final int REQ_ISO = 101, REQ_DRV = 102; static boolean didWarmReopen = false; static final String PREFS = "foxhollow_pocket_prefs_v11";
   File baseDir; TextView isoBadge, isoTxt, drvBadge, drvTxt, progTxt, topIsoPill, topDrvPill;
   FrameLayout progBar; View progFill; Button playBtn; int curTab = 0; float scaleH = 1f; String detectedGpu = ""; volatile boolean hdDownloading = false;
-  final TextView[] tabBtns = (TextView[]) Array.newInstance(TextView.class, 4);
-  final View[] tabPages = (View[]) Array.newInstance(View.class, 5);
-  final String[] optLabels = {"Resolution Scale", "Aspect Ratio", "V-Sync", "Anisotropic", "Graphics API", "Language", "Overlay Position", "Overlay Size", "Driver Mode", "Touch Control Scale", "Frame Rate Limit"};
-  final String[][] optItems = {{"4.0x (2160p)", "3.0x (1440p)", "2.5x", "2.0x (1080p)", "1.5x", "1.0x (Native)"}, {"Widescreen (16:9)", "Ultrawide (20:9)", "Original (4:3)"}, {"Enabled", "Disabled"}, {"16x", "8x", "4x", "2x", "1x"}, {"Vulkan", "OpenGL ES"}, {"English", "Francais", "Deutsch", "Italiano", "Espanol"}, {"Top-Left", "Top-Right", "Bottom-Left", "Bottom-Right"}, {"Compact", "Medium", "Large"}, {"Auto (Recommended)", "Bundled Turnip (A6xx/A7xx)", "Bundled Turnip (A8xx)", "Bundled Qualcomm (v840)", "System Default", "Custom (.zip)"}, {"85% (Compact)", "100% (Standard)", "115% (Large)", "130% (XL)"}, {"60 FPS", "90 FPS", "120 FPS", "Uncapped"}};
-  final int[] optIdx = {4, 2, 0, 2, 0, 0, 0, 1, 0, 1, 0}; final TextView[] optVal = (TextView[]) Array.newInstance(TextView.class, 11);
-  final boolean[] togState = {false, false, false, false, false, false, false, false, false, false, false, true, false, false, false};
-  final FrameLayout[] togTrack = (FrameLayout[]) Array.newInstance(FrameLayout.class, 15);
-  final View[] togThumb = (View[]) Array.newInstance(View.class, 15);
+  final TextView[] tabBtns = (TextView[]) Array.newInstance(TextView.class, 5);
+  final View[] tabPages = (View[]) Array.newInstance(View.class, 6);
+  final String[] optLabels = {"Resolution Scale", "Aspect Ratio", "V-Sync", "Anisotropic", "Graphics API", "Language", "Overlay Position", "Overlay Size", "Driver Mode", "Touch Control Scale", "Frame Rate Limit", "FSR Upscaling"};
+  final String[][] optItems = {{"Auto (Match Screen)", "4.0x (2160p)", "3.0x (1440p)", "2.5x", "2.0x (1080p)", "1.5x", "1.0x (Native)"}, {"Widescreen (16:9)", "Ultrawide (20:9)", "Original (4:3)"}, {"Enabled", "Disabled"}, {"16x", "8x", "4x", "2x", "1x"}, {"Vulkan", "OpenGL ES"}, {"English", "Francais", "Deutsch", "Italiano", "Espanol"}, {"Top-Left", "Top-Right", "Bottom-Left", "Bottom-Right"}, {"Compact", "Medium", "Large"}, {"Auto (Recommended)", "Bundled Turnip (A6xx/A7xx)", "Bundled Turnip (A8xx)", "Bundled Qualcomm (v840)", "System Default", "Custom (.zip)"}, {"85% (Compact)", "100% (Standard)", "115% (Large)", "130% (XL)"}, {"60 FPS", "90 FPS", "120 FPS", "Uncapped"}, {"Off", "Ultra Quality", "Quality", "Balanced", "Performance"}};
+  final int[] optIdx = {0, 2, 0, 2, 0, 0, 0, 1, 0, 1, 0, 0}; final TextView[] optVal = (TextView[]) Array.newInstance(TextView.class, 12);
+  final boolean[] togState = {false, false, false, false, false, false, false, false, false, false, false, true, false, false, false, false, false};
+  final FrameLayout[] togTrack = (FrameLayout[]) Array.newInstance(FrameLayout.class, 17);
+  final View[] togThumb = (View[]) Array.newInstance(View.class, 17);
 
   int spx(float baseDp) { return Math.max(1, Math.round(baseDp * getResources().getDisplayMetrics().density * scaleH)); }
   GradientDrawable boxBg(int top, int bot, float radDp, float sw, int sc) {
@@ -37,9 +37,9 @@ public class LauncherActivity extends Activity {
   void ensureDirs() { baseDir.mkdirs(); new File(baseDir, "mods").mkdirs(); new File(baseDir, "cache").mkdirs(); }
   void setProgPermille(int pm) { if (progBar == null || progFill == null) return; final int cl = Math.max(0, Math.min(1000, pm)); progBar.post(() -> { int tw = progBar.getWidth(); if (tw <= 0) tw = spx(220); int fw = cl <= 0 ? spx(8) : Math.max(spx(8), (int)((tw * (long)cl)/1000L)); ViewGroup.LayoutParams p = progFill.getLayoutParams(); p.width = Math.min(tw, fw); progFill.setLayoutParams(p); }); }
   void selectTab(int t) {
-    curTab = (t + 5) % 5;
-    for (int p = 0; p < 5; p++) { View pg = (View) Array.get(tabPages, p); if (pg != null) pg.setVisibility(p == curTab ? View.VISIBLE : View.GONE); }
-    for (int i = 0; i < 4; i++) {
+    curTab = (t + 6) % 6;
+    for (int p = 0; p < 6; p++) { View pg = (View) Array.get(tabPages, p); if (pg != null) pg.setVisibility(p == curTab ? View.VISIBLE : View.GONE); }
+    for (int i = 0; i < 5; i++) {
       TextView tb = (TextView) Array.get(tabBtns, i); boolean sel = ((i + 1) == curTab);
       if (tb != null) { tb.setTextColor(sel ? 0xFFFACC15 : 0xFF94A3B8); tb.setBackground(sel ? boxBg(0xFF1E293B, 0xFF151D2E, 7, 1.2f, 0xFFF59E0B) : new ColorDrawable(0)); }
     }
@@ -88,7 +88,10 @@ public class LauncherActivity extends Activity {
     baseDir = resolveStorageDir(); ensureDirs(); buildUi();
   }
   @Override public void onConfigurationChanged(Configuration c) { super.onConfigurationChanged(c); savePrefs(); buildUi(); }
-  @Override protected void onResume() { super.onResume(); applyEdgeToEdge20x9(); File n = resolveStorageDir(); if (baseDir == null || !n.getAbsolutePath().equals(baseDir.getAbsolutePath())) { baseDir = n; ensureDirs(); } refresh(); }
+  @Override protected void onResume() { super.onResume(); applyEdgeToEdge20x9(); File n = resolveStorageDir(); if (baseDir == null || !n.getAbsolutePath().equals(baseDir.getAbsolutePath())) { baseDir = n; ensureDirs(); }
+    // Settings changed in-game (PDA menu) live in the same prefs: re-read so a later savePrefs() can't write stale values back.
+    try { loadPrefs(); } catch (Throwable ignored) {}
+    refresh(); }
   Bitmap loadHeroArt() {
     try { File f = new File(baseDir, "hero_banner.png"); if (f.exists()) return BitmapFactory.decodeFile(f.getAbsolutePath()); } catch (Throwable ignored) {}
     try { int id = getResources().getIdentifier("hero_banner", "drawable", getPackageName()); if (id != 0) return BitmapFactory.decodeResource(getResources(), id); } catch (Throwable ignored) {}
@@ -124,8 +127,8 @@ public class LauncherActivity extends Activity {
     LinearLayout tabStrip = new LinearLayout(this); tabStrip.setOrientation(LinearLayout.HORIZONTAL);
     tabStrip.setBackground(boxBg(0xFF0E131F, 0xFF0B0F19, 10, 1f, 0xFF1F2A40)); tabStrip.setPadding(spx(3), spx(3), spx(3), spx(3));
     LinearLayout.LayoutParams lpTs = new LinearLayout.LayoutParams(-1, -2); lpTs.setMargins(0, 0, 0, spx(7));
-    String[] tabNames = {"GRAPHICS", "CONTROLS", "MODS", "STATS"};
-    for (int t = 0; t < 4; t++) {
+    String[] tabNames = {"GRAPHICS", "CONTROLS", "MODS", "STATS", "SAVES"};
+    for (int t = 0; t < 5; t++) {
       final int idx = t + 1; LinearLayout cell = new LinearLayout(this); cell.setOrientation(LinearLayout.VERTICAL); cell.setGravity(Gravity.CENTER);
       prep(cell);
       cell.setBackground(focusBg(0x00000000, 0x00000000, 8, 0, 0xFFF59E0B));
@@ -213,7 +216,7 @@ public class LauncherActivity extends Activity {
     playBtn.setOnClickListener(v -> launch()); sCard.addView(playBtn, lpPlay);
  if (hdDownloading) { playBtn.setEnabled(false); playBtn.setText("DOWNLOADING..."); }
     LinearLayout gPage = makeTabPage(pageHost, 1);
-    optRow(gPage, "Resolution Scale", 0); optRow(gPage, "Aspect Ratio", 1); optRow(gPage, "Graphics API", 4);
+    optRow(gPage, "Resolution Scale", 0); optRow(gPage, "FSR Upscaling", 11); iosSwitchRow(gPage, "Heat Guard (Weaker Phones)", 15); optRow(gPage, "Aspect Ratio", 1); optRow(gPage, "Graphics API", 4);
     optRow(gPage, "Anisotropic", 3); optRow(gPage, "Language", 5);
 
     LinearLayout cPage = makeTabPage(pageHost, 2); LinearLayout mPage = makeTabPage(pageHost, 3);
@@ -221,11 +224,120 @@ public class LauncherActivity extends Activity {
 
     LinearLayout sPage = makeTabPage(pageHost, 4);
     iosSwitchRow(sPage, "FPS Counter", 3); iosSwitchRow(sPage, "Frame Time (ms)", 6); iosSwitchRow(sPage, "CPU / SoC Temp (\u00B0C)", 4);
-    iosSwitchRow(sPage, "Battery % & Wattage", 7); iosSwitchRow(sPage, "RAM Memory Usage", 8); iosSwitchRow(sPage, "Peak CPU Clock (GHz)", 9);
+    iosSwitchRow(sPage, "Battery % & Wattage", 7); iosSwitchRow(sPage, "RAM Memory Usage", 8); iosSwitchRow(sPage, "Peak CPU Clock (GHz)", 9); iosSwitchRow(sPage, "GPU Load & Clock", 16);
     optRow(sPage, "Overlay Position", 6); optRow(sPage, "Overlay Size", 7);
+
+    LinearLayout bPage = makeTabPage(pageHost, 5); buildSavesPage(bPage);
 
     setContentView(outer); loadPrefs(); refresh(); selectTab(curTab); outer.post(this::hideSystemBars);
   }
+  // ================= SAVES: export / import =================
+  // A backup is a zip of everything that is "your progress": the memory card (raw image + GCI folder), quick saves,
+  // the crash autosave and trophies. Import always zips up the current saves first, so nothing can be lost.
+  static final int REQ_SAVE_EXPORT = 7101, REQ_SAVE_IMPORT = 7102;
+  TextView savesStatus;
+  static boolean isSaveFileName(String rel) {
+    if (rel.contains("..") || rel.startsWith("/") || rel.contains("\\")) return false;
+    return rel.equals("MemoryCardA.USA.raw") || rel.equals("autosave.bin") || rel.equals("achievements.dat")
+        || rel.matches("quicksave_slot[1-3]\\.bin") || rel.matches("USA/Card A/[^/]+\\.gci");
+  }
+  java.util.List<String> listSaveFiles() {
+    java.util.List<String> out = new java.util.ArrayList<>(); if (baseDir == null) return out;
+    for (String n : new String[]{"MemoryCardA.USA.raw", "autosave.bin", "achievements.dat", "quicksave_slot1.bin", "quicksave_slot2.bin", "quicksave_slot3.bin"}) if (new File(baseDir, n).isFile()) out.add(n);
+    File[] g = new File(baseDir, "USA/Card A").listFiles(); if (g != null) for (File f : g) if (f.isFile() && f.getName().endsWith(".gci")) out.add("USA/Card A/" + f.getName());
+    return out;
+  }
+  void writeSavesZip(OutputStream os) throws IOException {
+    try (ZipOutputStream z = new ZipOutputStream(new BufferedOutputStream(os))) {
+      z.putNextEntry(new ZipEntry("pocket-hollow-backup.txt"));
+      z.write(("Pocket-Hollow save backup\ncreated=" + new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(new java.util.Date()) + "\ndevice=" + Build.MODEL + "\n").getBytes("UTF-8")); z.closeEntry();
+      byte[] buf = new byte[65536];
+      for (String rel : listSaveFiles()) {
+        z.putNextEntry(new ZipEntry(rel));
+        try (InputStream in = new FileInputStream(new File(baseDir, rel))) { int n; while ((n = in.read(buf)) > 0) z.write(buf, 0, n); }
+        z.closeEntry();
+      }
+    }
+  }
+  String backupStamp() { return new java.text.SimpleDateFormat("yyyy-MM-dd_HHmm", java.util.Locale.US).format(new java.util.Date()); }
+  void savesMsg(String m, int color) { runOnUiThread(() -> { if (savesStatus != null) { savesStatus.setText(m); savesStatus.setTextColor(color); } Toast.makeText(this, m, Toast.LENGTH_LONG).show(); }); }
+  void exportSavesTo(Uri u) {
+    savesMsg("Exporting saves…", 0xFF7DD3FC);
+    new Thread(() -> {
+      try (OutputStream os = getContentResolver().openOutputStream(u, "wt")) { writeSavesZip(os); savesMsg("✓ Saves exported (" + listSaveFiles().size() + " files)", 0xFF4ADE80); }
+      catch (Throwable t) { savesMsg("Export failed: " + t.getMessage(), 0xFFF87171); }
+    }).start();
+  }
+  void confirmImport(Uri u) {
+    new AlertDialog.Builder(this).setTitle("Import saves?")
+      .setMessage("This replaces the saves on this device with the ones in the backup.\n\nYour current saves are backed up first to pocket-hollow/backups/, so you can always go back.")
+      .setPositiveButton("Import", (dd, w) -> importSavesFrom(u)).setNegativeButton("Cancel", null).show();
+  }
+  void importSavesFrom(Uri u) {
+    savesMsg("Importing saves…", 0xFF7DD3FC);
+    new Thread(() -> {
+      try {
+        // 1. read the backup fully and check it really is a Pocket-Hollow save backup
+        java.util.Map<String, byte[]> files = new java.util.LinkedHashMap<>(); boolean marker = false;
+        try (ZipInputStream z = new ZipInputStream(new BufferedInputStream(getContentResolver().openInputStream(u)))) {
+          ZipEntry e; byte[] buf = new byte[65536];
+          while ((e = z.getNextEntry()) != null) {
+            String n = e.getName(); if (e.isDirectory()) continue;
+            if (n.equals("pocket-hollow-backup.txt")) { marker = true; continue; }
+            if (!isSaveFileName(n)) continue;
+            ByteArrayOutputStream bo = new ByteArrayOutputStream(); int r; long tot = 0;
+            while ((r = z.read(buf)) > 0) { bo.write(buf, 0, r); tot += r; if (tot > 64L * 1024 * 1024) throw new IOException("file too large"); }
+            files.put(n, bo.toByteArray());
+          }
+        }
+        if (!marker || files.isEmpty()) { savesMsg("That file isn't a Pocket-Hollow save backup", 0xFFF87171); return; }
+        // 2. back up what's here now
+        File bdir = new File(baseDir, "backups"); bdir.mkdirs();
+        File pre = new File(bdir, "pre-import_" + backupStamp() + ".zip");
+        try (OutputStream os = new FileOutputStream(pre)) { writeSavesZip(os); }
+        // 3. replace: the memory card folder and quick saves are swapped as a whole so old files don't linger
+        boolean hasGci = false; for (String n : files.keySet()) if (n.startsWith("USA/Card A/")) hasGci = true;
+        if (hasGci) { File[] g = new File(baseDir, "USA/Card A").listFiles(); if (g != null) for (File f : g) if (f.getName().endsWith(".gci")) f.delete(); }
+        for (int k = 1; k <= 3; k++) new File(baseDir, "quicksave_slot" + k + ".bin").delete();
+        new File(baseDir, "autosave.bin").delete();
+        for (java.util.Map.Entry<String, byte[]> en : files.entrySet()) {
+          File dst = new File(baseDir, en.getKey()); dst.getParentFile().mkdirs(); File tmp = new File(dst.getPath() + ".tmp");
+          try (OutputStream os = new FileOutputStream(tmp)) { os.write(en.getValue()); }
+          if (dst.exists()) dst.delete(); if (!tmp.renameTo(dst)) throw new IOException("could not write " + en.getKey());
+        }
+        savesMsg("✓ Imported " + files.size() + " files — old saves kept in backups/" + pre.getName(), 0xFF4ADE80);
+      } catch (Throwable t) { savesMsg("Import failed: " + t.getMessage(), 0xFFF87171); }
+    }).start();
+  }
+  void savesActionRow(LinearLayout p, String label, String value, Runnable onClick) {
+    LinearLayout r = new LinearLayout(this); r.setOrientation(LinearLayout.HORIZONTAL); r.setGravity(Gravity.CENTER_VERTICAL); prep(r);
+    r.setBackground(focusBg(0xFF121826, 0xFF0E131F, 10, 0xFF1F2A40, 0xFFF59E0B)); r.setPadding(spx(12), spx(9), spx(12), spx(9));
+    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.setMargins(0, 0, 0, spx(5));
+    TextView tk = new TextView(this); tk.setText(label); tk.setTextColor(0xFFF1F5F9); tk.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(11.5f)); tk.setTypeface(Typeface.DEFAULT_BOLD); tk.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
+    TextView tv = new TextView(this); tv.setText(value); tv.setTextColor(0xFFFACC15); tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(10.5f)); tv.setTypeface(Typeface.DEFAULT_BOLD);
+    r.setOnClickListener(w -> onClick.run()); r.addView(tk); r.addView(tv); p.addView(r, lp);
+  }
+  void buildSavesPage(LinearLayout p) {
+    savesActionRow(p, "Export Saves", "CHOOSE WHERE ▸", () -> {
+      Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT); i.addCategory(Intent.CATEGORY_OPENABLE); i.setType("application/zip");
+      i.putExtra(Intent.EXTRA_TITLE, "PocketHollow-Saves_" + backupStamp() + ".zip");
+      try { startActivityForResult(i, REQ_SAVE_EXPORT); } catch (Throwable t) { savesMsg("No file picker available", 0xFFF87171); }
+    });
+    savesActionRow(p, "Import Saves", "PICK BACKUP ▸", () -> {
+      Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT); i.addCategory(Intent.CATEGORY_OPENABLE); i.setType("*/*");
+      i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/zip", "application/x-zip-compressed", "application/octet-stream"});
+      try { startActivityForResult(i, REQ_SAVE_IMPORT); } catch (Throwable t) { savesMsg("No file picker available", 0xFFF87171); }
+    });
+    savesStatus = new TextView(this); savesStatus.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(10)); savesStatus.setTypeface(Typeface.DEFAULT_BOLD); savesStatus.setPadding(spx(4), spx(4), spx(4), spx(6)); savesStatus.setTextColor(0xFF94A3B8);
+    java.util.List<String> have = listSaveFiles(); StringBuilder sb = new StringBuilder();
+    for (String f : have) { if (sb.length() > 0) sb.append("  ·  "); sb.append(f.startsWith("USA/Card A/") ? "Save game (" + f.substring(11) + ")" : f.equals("MemoryCardA.USA.raw") ? "Memory card" : f.equals("autosave.bin") ? "Autosave" : f.equals("achievements.dat") ? "Trophies" : f.replace("quicksave_slot", "Quick save ").replace(".bin", "")); }
+    savesStatus.setText(have.isEmpty() ? "No saves on this device yet." : "On this device: " + sb);
+    p.addView(savesStatus);
+    TextView info = new TextView(this); info.setTextColor(0xFF64748B); info.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(9.5f)); info.setPadding(spx(4), 0, spx(4), 0);
+    info.setText("Export makes one .zip you can keep in Downloads or Drive, or send to another phone. Import replaces this device's saves with a backup — your current saves are zipped into pocket-hollow/backups/ first, so nothing is ever lost. Settings and mods are not included.");
+    p.addView(info);
+  }
+
   LinearLayout makeTabPage(FrameLayout host, int idx) {
     ScrollView sv = new ScrollView(this); sv.setFillViewport(true); sv.setVisibility(View.GONE);
     LinearLayout p = new LinearLayout(this); p.setOrientation(LinearLayout.VERTICAL); p.setPadding(spx(4), spx(2), spx(4), spx(6));
@@ -275,6 +387,7 @@ public class LauncherActivity extends Activity {
     LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.setMargins(0, 0, 0, spx(5));
     TextView tk = new TextView(this); tk.setText(l); tk.setTextColor(0xFFF1F5F9); tk.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(11.5f)); tk.setTypeface(Typeface.DEFAULT_BOLD); tk.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
     TextView tv = new TextView(this); tv.setTextColor(0xFFFACC15); tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(11.5f)); tv.setTypeface(Typeface.DEFAULT_BOLD);
+    tv.setText((String) Array.get((String[]) Array.get(optItems, k), Array.getInt(optIdx, k)) + " ▾");
     r.setOnClickListener(w -> showDropdown(tv, k)); Array.set(optVal, k, tv); r.addView(tk); r.addView(tv); p.addView(r, lp);
   }
   void setIosSwitchVisual(int idx, boolean on, boolean anim) {
@@ -289,7 +402,13 @@ public class LauncherActivity extends Activity {
     FrameLayout track = new FrameLayout(this); track.setLayoutParams(new LinearLayout.LayoutParams(spx(42), spx(24))); track.setPadding(spx(3), spx(3), spx(3), spx(3));
     View thumb = new View(this); thumb.setLayoutParams(new LinearLayout.LayoutParams(spx(18), spx(18))); thumb.setBackground(boxBg(0xFFFFFFFF, 0xFFE2E8F0, 9, 0f, 0)); track.addView(thumb);
     Array.set(togTrack, idx, track); Array.set(togThumb, idx, thumb);
-    r.setOnClickListener(w -> { setIosSwitchVisual(idx, !Array.getBoolean(togState, idx), true); savePrefs(); refresh(); });
+    r.setOnClickListener(w -> {
+      boolean nv = !Array.getBoolean(togState, idx); setIosSwitchVisual(idx, nv, true); savePrefs(); refresh();
+      if (idx == 1 && nv && FoxhollowActivity.reflectionsHeavy(detectGpuTier())) {
+        r.postDelayed(() -> FoxhollowActivity.pdaConfirm(this, r, FoxhollowActivity.REFL_WARN_TITLE, FoxhollowActivity.reflWarnText(detectGpuTier()), "Turn On Anyway", "Cancel", null,
+          () -> { setIosSwitchVisual(1, false, true); savePrefs(); refresh(); }), 300);
+      }
+    });
     r.addView(tk); r.addView(track); p.addView(r, lp);
   }
   String detectGpuRenderer() {
@@ -312,6 +431,18 @@ public class LauncherActivity extends Activity {
     } catch (Throwable ignored) {}
     if (detectedGpu == null || detectedGpu.isEmpty()) detectedGpu = Build.HARDWARE != null ? Build.HARDWARE : "Unknown GPU";
     return detectedGpu;
+  }
+  // Auto resolution: render at the screen's own pixel height so no GPU work goes into detail the
+  // screen can't show. Capped per GPU class so older chips stay cool (they can still pick more by hand).
+  String autoRenderScale() {
+    android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
+    getWindowManager().getDefaultDisplay().getRealMetrics(dm);
+    int shortSide = Math.min(dm.widthPixels, dm.heightPixels);
+    float s = Math.round(shortSide / 480f * 4f) / 4f;
+    int tier = detectGpuTier();
+    float cap = tier == 2 ? 3.0f : (tier == 1 ? 2.25f : 1.5f);
+    s = Math.max(1.0f, Math.min(s, cap));
+    return String.valueOf(s);
   }
   int detectGpuTier() {
     String g = detectGpuRenderer().toLowerCase();
@@ -390,6 +521,8 @@ public class LauncherActivity extends Activity {
     super.onActivityResult(req, res, d);
     if (res != RESULT_OK || d == null || d.getData() == null) return;
     final Uri u = d.getData();
+    if (req == REQ_SAVE_EXPORT) { exportSavesTo(u); return; }
+    if (req == REQ_SAVE_IMPORT) { confirmImport(u); return; }
     try { getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (Throwable ignored) {}
     if (req == REQ_ISO) {
       busy(true, "Importing legal disc..."); setProgPermille(10);
@@ -626,13 +759,16 @@ public class LauncherActivity extends Activity {
     new Thread(() -> {
       try {
         File md = new File(baseDir, "mods"); md.mkdirs();
-        boolean fhRm = getPackageName().endsWith(".remaster"); File hd = new File(md, "com.marcelus.hd-textures"); if (fhRm) { } else if (Array.getBoolean(togState, 0)) extractAssetZip("bundled_hd_textures.zip", hd, "HD Textures", 50, 820); else if (hd.exists()) del(hd);
-        File rf = new File(md, "dev.foxhollow.reflections"); if (Array.getBoolean(togState, 1)) extractAssetZip("bundled_reflections.zip", rf, "Reflections", 820, 980); else if (rf.exists()) del(rf);
+        boolean fhRm = getPackageName().endsWith(".remaster"); File hd = new File(md, "com.marcelus.hd-textures"); if (!fhRm) extractAssetZip("bundled_hd_textures.zip", hd, "HD Textures", 50, 820);  // kept installed so the in-game menu can switch it
+        File rf = new File(md, "dev.foxhollow.reflections"); extractAssetZip("bundled_reflections.zip", rf, "Reflections", 820, 980);
+        FoxhollowActivity.writeModConfig(baseDir, FoxhollowActivity.REFL_MOD, "enabled", Array.getBoolean(togState, 1));
+        { SharedPreferences rp = getSharedPreferences(PREFS, MODE_PRIVATE); for (int w = 0; w < 3; w++) FoxhollowActivity.writeModConfig(baseDir, FoxhollowActivity.REFL_MOD, FoxhollowActivity.REFL_STR_KEYS[w], FoxhollowActivity.reflStrength(w, rp.getInt(FoxhollowActivity.REFL_STR_PREFS[w], 0))); }
+        FoxhollowActivity.writeModConfig(baseDir, FoxhollowActivity.REFL_MOD, "quality", FoxhollowActivity.REFL_Q_IDS[Math.max(0, Math.min(2, getSharedPreferences("foxhollow_pocket_prefs_v11", MODE_PRIVATE).getInt("refl_q", 2)))]);
         File rm = new File(md, "zz.remaster-ai"); File rmj = new File(rm, "mod.json"); if (fhRm && rmj.exists()) { byte[] jb = new byte[(int) rmj.length()]; try (java.io.FileInputStream fi = new java.io.FileInputStream(rmj)) { int o = 0; while (o < jb.length) { int r = fi.read(jb, o, jb.length - o); if (r < 0) break; o += r; } } String js = new String(jb, "UTF-8"); String nj = js.replaceAll("\"enabled\"\\s*:\\s*(true|false)","\"enabled\": " + (Array.getBoolean(togState, 14) ? "true" : "false")); if (!nj.equals(js)) { try (java.io.FileOutputStream fo = new java.io.FileOutputStream(rmj)) { fo.write(nj.getBytes("UTF-8")); } } }
       } catch (Exception ex) { final String em = String.valueOf(ex.getMessage()); runOnUiThread(() -> { if (playBtn != null) playBtn.setEnabled(true); busy(false, "Ready for Launch"); err("Mod Unpack Failed", em); }); return; }
       runOnUiThread(() -> {
         if (playBtn != null) playBtn.setEnabled(true); setProgPermille(1000); busy(false, "Ready for Launch");
-        String[] sc = {"4.0","3.0","2.5","2.0","1.5","1.0"}, an = {"16","8","4","2","1"}, lg = {"en","fr","de","it","es"};
+        String[] sc = {autoRenderScale(),"4.0","3.0","2.5","2.0","1.5","1.0"}, an = {"16","8","4","2","1"}, lg = {"en","fr","de","it","es"};
         Intent i = new Intent(this, FoxhollowActivity.class);
         i.putExtra("FOXHOLLOW_USER_DIR", baseDir.getAbsolutePath()); i.putExtra("FOXHOLLOW_DISC", new File(baseDir, "game.iso").getAbsolutePath());
         i.putExtra("FOXHOLLOW_MEMORY_CARD", new File(baseDir, "MemoryCardA.USA.raw").getAbsolutePath()); i.putExtra("FOXHOLLOW_AUTOSAVE", new File(baseDir, "autosave.bin").getAbsolutePath());
@@ -642,7 +778,7 @@ public class LauncherActivity extends Activity {
         i.putExtra("FOXHOLLOW_SHOW_FRAMETIME", Array.getBoolean(togState, 6) ? "1" : "0"); i.putExtra("FOXHOLLOW_SHOW_BATTERY", Array.getBoolean(togState, 7) ? "1" : "0");
         i.putExtra("FOXHOLLOW_SHOW_RAM", Array.getBoolean(togState, 8) ? "1" : "0"); i.putExtra("FOXHOLLOW_SHOW_CPU_FREQ", Array.getBoolean(togState, 9) ? "1" : "0");
         i.putExtra("FOXHOLLOW_STAT_POS", String.valueOf(Array.getInt(optIdx, 6))); i.putExtra("FOXHOLLOW_STAT_SIZE", String.valueOf(Array.getInt(optIdx, 7)));
-        i.putExtra("FOXHOLLOW_RENDER_SCALE", (String) Array.get(sc, Array.getInt(optIdx, 0))); int arIdx = Array.getInt(optIdx, 1); i.putExtra("FOXHOLLOW_SCREEN_STYLE", arIdx == 0 ? "wide" : (arIdx == 1 ? "20x9" : "narrow"));
+        int fhFsrMode = Array.getInt(optIdx, 11); boolean fhFsr = fhFsrMode > 0; float[] fhFsrRatio = {1.0f, 1.3f, 1.5f, 1.7f, 2.0f}; float fhScale = Float.parseFloat((String) Array.get(sc, Array.getInt(optIdx, 0))); if (fhFsr) fhScale = Math.max(1.0f, Math.round(fhScale / Array.getFloat(fhFsrRatio, fhFsrMode) * 100f) / 100f); i.putExtra("FOXHOLLOW_RENDER_SCALE", String.valueOf(fhScale)); i.putExtra("FOXHOLLOW_UPSCALER", fhFsr ? (getSharedPreferences(PREFS, MODE_PRIVATE).getInt("fsr_sharp", 0) == 1 ? "fsr" : "lite") : "off"); i.putExtra("FOXHOLLOW_AUTO_SCALE", autoRenderScale()); i.putExtra("FOXHOLLOW_GPU_TIER", detectGpuTier()); i.putExtra("FOXHOLLOW_SHOW_GPU", Array.getBoolean(togState, 16) ? "1" : "0"); i.putExtra("FOXHOLLOW_HEAT_GUARD", Array.getBoolean(togState, 15) ? "1" : "0"); int arIdx = Array.getInt(optIdx, 1); i.putExtra("FOXHOLLOW_SCREEN_STYLE", arIdx == 0 ? "wide" : (arIdx == 1 ? "20x9" : "narrow"));
         String[] fl = {"60", "90", "120", "0"}; int flIdx = Array.getInt(optIdx, 10); i.putExtra("FOXHOLLOW_FRAME_LIMIT", (String) Array.get(fl, flIdx)); i.putExtra("FOXHOLLOW_VSYNC", (flIdx == 0 && Array.getInt(optIdx, 2) == 0) ? "1" : "0");
         i.putExtra("FOXHOLLOW_ANISO", (String) Array.get(an, Array.getInt(optIdx, 3))); i.putExtra("FOXHOLLOW_RENDERER", Array.getInt(optIdx, 4) == 0 ? "vulkan" : "opengles");
         i.putExtra("FOXHOLLOW_LANGUAGE", (String) Array.get(lg, Array.getInt(optIdx, 5))); i.putExtra("FOXHOLLOW_DEBUG", "0");
@@ -658,8 +794,9 @@ public class LauncherActivity extends Activity {
       });
     }).start();
   }
-  void savePrefs() { SharedPreferences.Editor e = getSharedPreferences(PREFS, MODE_PRIVATE).edit(); for (int k = 0; k < 11; k++) e.putInt("o" + k, Array.getInt(optIdx, k)); for (int t = 0; t < 15; t++) e.putBoolean("t" + t, Array.getBoolean(togState, t)); e.apply(); }
-  void loadPrefs() { SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE); int tier = detectGpuTier(); String gLow = detectGpuRenderer().toLowerCase(); boolean isA8xx = gLow.contains("adreno") && (gLow.contains("830") || gLow.contains("840") || gLow.contains(" 8")); int defApi = (isA8xx || p.getBoolean("auto_force_gles", false)) ? 1 : 0; int[] def = {tier == 2 ? 3 : (tier == 1 ? 4 : 5), 1, 0, tier == 2 ? 1 : (tier == 1 ? 2 : 3), defApi, 0, 0, 1, 0, 1, 0}; for (int k = 0; k < 11; k++) { int v = p.getInt("o" + k, Array.getInt(def, k)); String[] row = (String[]) Array.get(optItems, k); if (v < 0 || v >= Array.getLength(row)) v = Array.getInt(def, k); Array.setInt(optIdx, k, v); TextView tv = (TextView) Array.get(optVal, k); if (tv != null) tv.setText((String) Array.get(row, v) + " \u25BE"); } boolean[] tdef = {false, false, false, false, false, false, false, false, false, false, false, true, false, false, false}; for (int t = 0; t < 15; t++) setIosSwitchVisual(t, p.getBoolean("t" + t, Array.getBoolean(tdef, t)), false); }
+  void savePrefs() { SharedPreferences.Editor e = getSharedPreferences(PREFS, MODE_PRIVATE).edit(); for (int k = 0; k < 11; k++) e.putInt("o" + k, Array.getInt(optIdx, k)); for (int t = 0; t < 15; t++) e.putBoolean("t" + t, Array.getBoolean(togState, t)); e.putBoolean("heat_guard", Array.getBoolean(togState, 15)); e.putInt("fsr_mode", Array.getInt(optIdx, 11)); e.putBoolean("show_gpu", Array.getBoolean(togState, 16)); e.apply(); }
+  void loadPrefs() { SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE); int tier = detectGpuTier(); String gLow = detectGpuRenderer().toLowerCase(); boolean isA8xx = gLow.contains("adreno") && (gLow.contains("830") || gLow.contains("840") || gLow.contains(" 8")); int defApi = (isA8xx || p.getBoolean("auto_force_gles", false)) ? 1 : 0; int[] def = {0, 1, 0, tier == 2 ? 1 : (tier == 1 ? 2 : 3), defApi, 0, 0, 1, 0, 1, 0}; boolean fhScaleMig = !p.getBoolean("o0_auto", false); for (int k = 0; k < 11; k++) { int v = p.getInt("o" + k, Array.getInt(def, k)); if (k == 0 && fhScaleMig && p.contains("o0")) v = v + 1; String[] row = (String[]) Array.get(optItems, k); if (v < 0 || v >= Array.getLength(row)) v = Array.getInt(def, k); Array.setInt(optIdx, k, v); TextView tv = (TextView) Array.get(optVal, k); if (tv != null) tv.setText((String) Array.get(row, v) + " \u25BE"); } boolean[] tdef = {false, false, false, false, false, false, false, false, false, false, false, true, false, false, false, false}; if (!p.getBoolean("refl_heavy_default_done", false)) { SharedPreferences.Editor re = p.edit().putBoolean("refl_heavy_default_done", true); if (FoxhollowActivity.reflectionsHeavy(tier)) re.putBoolean("t1", false); re.apply(); }
+    for (int t = 0; t < 15; t++) setIosSwitchVisual(t, p.getBoolean("t" + t, Array.getBoolean(tdef, t)), false); setIosSwitchVisual(15, p.getBoolean("heat_guard", false), false); setIosSwitchVisual(16, p.getBoolean("show_gpu", false), false); { int fm = p.getInt("fsr_mode", 0); if (fm < 0 || fm > 4) fm = 0; Array.setInt(optIdx, 11, fm); TextView fv = (TextView) Array.get(optVal, 11); if (fv != null) fv.setText((String) Array.get((String[]) Array.get(optItems, 11), fm) + " ▾"); } if (fhScaleMig) p.edit().putBoolean("o0_auto", true).putInt("o0", Array.getInt(optIdx, 0)).apply(); }
   void busy(boolean b, String m) { if (progTxt != null) progTxt.setText(m); }
   void err(String t, String m) { new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle(LauncherStrings.tr(t)).setMessage(LauncherStrings.tr(m)).setPositiveButton(LauncherStrings.tr("OK"), null).show(); }
   void del(File f) { if (f.isDirectory()) { File[] c = f.listFiles(); if (c != null) for (File x : c) del(x); } f.delete(); }

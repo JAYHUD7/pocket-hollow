@@ -1,3 +1,4 @@
+#include <atomic>
 #include <cstdlib>
 #include "adapter.hpp"
 #include "../../gamepad.hpp"
@@ -671,7 +672,12 @@ BOOL PADIsInputCaptured(const u32 port) {
   return port < PAD_CHANMAX && aurora::pad::detail::captured(port) ? TRUE : FALSE;
 }
 
-void PADControlMotor(const u32 chan, const u32 cmd) {
+// Pocket-Hollow vibration strength (percent, set live from the in-game menu). 0 turns rumble off entirely.
+static std::atomic<int> g_fhRumblePct{100};
+extern "C" void aurora_fh_set_rumble(int pct) { g_fhRumblePct.store(pct < 0 ? 0 : (pct > 100 ? 100 : pct)); }
+static u16 fh_scale_rumble(u16 v) { return (u16)((u32)v * (u32)g_fhRumblePct.load() / 100u); }
+void PADControlMotor(const u32 chan, u32 cmd) {
+  if (cmd == PAD_MOTOR_RUMBLE && g_fhRumblePct.load() == 0) cmd = PAD_MOTOR_STOP;
   const auto controller = aurora::gamepad::get_controller_for_player(chan);
   if (should_use_device_rumble(chan, controller)) {
     u16 low = 0;
@@ -686,7 +692,7 @@ void PADControlMotor(const u32 chan, const u32 cmd) {
     if (cmd == PAD_MOTOR_STOP || cmd == PAD_MOTOR_STOP_HARD) {
       aurora::device::rumble(0, 0, 0);
     } else if (cmd == PAD_MOTOR_RUMBLE) {
-      aurora::device::rumble(low, high, 0);
+      aurora::device::rumble(fh_scale_rumble(low), fh_scale_rumble(high), 0);
     }
     return;
   }
@@ -708,8 +714,8 @@ void PADControlMotor(const u32 chan, const u32 cmd) {
     if (cmd == PAD_MOTOR_STOP) {
       aurora::gamepad::controller_rumble(instance, 0, 0, 1);
     } else if (cmd == PAD_MOTOR_RUMBLE) {
-      aurora::gamepad::controller_rumble(instance, controller->m_rumbleIntensityLow, controller->m_rumbleIntensityHigh,
-                                         0);
+      aurora::gamepad::controller_rumble(instance, fh_scale_rumble(controller->m_rumbleIntensityLow),
+                                         fh_scale_rumble(controller->m_rumbleIntensityHigh), 0);
     } else if (cmd == PAD_MOTOR_STOP_HARD) {
       aurora::gamepad::controller_rumble(instance, 0, 0, 0);
     }

@@ -1,13 +1,39 @@
-# Pocket-Hollow v1.7.3 — Open Source Files
+# Pocket-Hollow v2.0 — Open Source Files
 
-Contains the Android launcher sources (`android/`) and all 74 modified native C/C++/header port files (`native/`), plus the native `CMakeLists.txt`.
+Contains the Android launcher sources (`android/`) and all 84 modified native C/C++/header port files (`native/`), plus the native `CMakeLists.txt`.
 
-All in-game options live in the Extra Options menu (the PDA): press `L3 + R3` together, then use `L` / `R` to switch tabs. Settings are saved automatically.
+All in-game options live in the PDA menu: press `L3 + R3` together (or the gear button), then use `L` / `R` to switch tabs. Move with the D-Pad or stick, press `A` to change a setting and `B` to go back. Settings are saved automatically and most apply instantly.
 
 ## About 120 FPS
 A 120 FPS build was developed and tested, but it isn't really playable on phones yet: keeping it from overheating took underclocking the device and an active cooling fan, and it still ran hot. Since most phones are passively cooled and can't be underclocked, 120 FPS has been shelved and that work went into the 60 FPS build instead.
 
-## What's New in v1.7.3
+## What's New in v2.0
+
+### PDA Menu
+- **Rebuilt menu** with free D-Pad/stick movement, `A` to edit (On/Off rows use left/right, multi-choice settings open a dropdown) and `B` to go back.
+- **Tabs:** Graphics, Camera, Character, Controls, Cheats, Mods, Trophies and Quick Save. Graphics, Controls and Quick Save are available to everyone.
+
+### Graphics (live, no restart)
+- Resolution scale and performance presets (Battery Saver / Balanced / Max / Custom).
+- **FSR Lite upscaler** (new default): a single light sharpening pass drawn straight to the screen. The heavier Edge-Adaptive upscaler is still available.
+- Anisotropic filtering, heat guard, aspect ratio (16:9 / 20:9 / 4:3), HD Textures toggle, and a configurable performance overlay.
+- **Water reflections on Android** for the first time (floor, water and ice, with quality and strength settings). Weaker and fanless phones get a warning and start with them off.
+
+### Controls and Saves
+- Gyro aiming (blaster, C-up, Arwing) with sensitivity and invert options; vibration strength.
+- Quick Save: one save-anywhere slot per save file, separate from the memory card.
+- Launcher Saves tab: zip export/import of the memory card, quick saves and trophies, with an automatic backup before import.
+
+### Cheats and Mods
+- **Hard Mode plays vanilla:** all cheats and helper mods are locked off while it's on.
+- **Unlock All Abilities is tied to one save:** it only applies to the save it was turned on for, and only erasing that save removes it.
+- Speed Boost up to 3x; cheat-reached trophies no longer unlock.
+
+### Fixes
+- **Krystal's staff matches Fox's on every move:** Fox's skeleton is posed every frame with the same animation, and Krystal's staff is placed in her hand exactly where his sits in his.
+- Krystal's head no longer gets cut off by cutscene cameras framed for Fox (first-time item pickup), Infinite Health can't be bypassed on Hard Mode, and the launcher no longer overwrites settings changed in-game.
+
+## v1.7.3
 
 ### Fixes
 - **Disappearing targets with a wider FOV:** with Field of View raised above Default, small far-away objects could vanish. One example is the red target you shoot to open a gate at the final Krazoa Spirit. The game hides objects once they get too small on screen, and a wider FOV makes everything smaller. Objects now appear and disappear at the same distances as at the default FOV, while you keep the wider view.
@@ -39,7 +65,7 @@ A 120 FPS build was developed and tested, but it isn't really playable on phones
 - **Moon Jump controls:** a new Hold LB option, plus an on-screen **MOON** button when touch controls are showing.
 - **Fixes:** ledge auto-jumps at 2x Speed Boost; Krystal's staff lining up in switches and keyholes; Krystal's boost staff standing straight; Moon Jump skipping map loads (it now switches off near loading spots).
 
-## Extra Options Reference (v1.7.3)
+## Extra Options Reference (v2.0)
 
 ### Camera
 - **Field of View:** Closest / Closer / Default / +10° / +15° / +20° / +25°. The closer settings zoom the lens, so the camera never fights the game's own camera logic.
@@ -57,13 +83,13 @@ A 120 FPS build was developed and tested, but it isn't really playable on phones
 - **Bottom-Left Radar:** Show or Hidden.
 
 ### Cheats
-- **Infinite Health:** health refills to full every frame. A single hit bigger than your whole health bar (for example on Hard Mode 3x) can still knock you out.
+- **Infinite Health:** health refills to full every frame.
 - **Arwing Invincibility:** keeps the Arwing's health full and its bombs topped up.
 - **Infinite Magic:** magic stays full.
 - **Max Resources:** keeps Scarabs, Bomb Spores, Moon Seeds, Fireflies (once you own the Lantern) and Tricky's food topped up.
 - **Max Fuel Cells:** keeps fuel cells at 15 for world-map trips.
 - **Never Feed Tricky:** Tricky's energy never runs out.
-- **Speed Boost:** 1.25x / 1.5x / 2x running speed on foot.
+- **Speed Boost:** 1.25x / 1.5x / 2x / 2.5x / 3x running speed on foot.
 - **Moon Jump:** hold Z, D-Pad Up, Y or LB (or the on-screen MOON button) to float upward.
 - **Climb Speed:** Normal / 2x / 4x for ladders and climbable rock walls, with the animation sped up to match.
 - **Perfect Fear Test:** the needle in the Krazoa Test of Fear stays centred in the green; the test still completes and awards the spirit normally.
@@ -73,11 +99,11 @@ A 120 FPS build was developed and tested, but it isn't really playable on phones
 Any cheat pauses achievement tracking. The Trophies tab shows a red "TRACKING PAUSED" line whenever a cheat is on.
 
 ### Mods
-- **Hard Mode:** enemies deal 2x or 3x damage.
+- **Hard Mode:** enemies deal 2x or 3x damage, and the game plays vanilla: every cheat and helper mod is locked off until Hard Mode is turned off.
 - **One-Hit Kills:** regular enemies go down in one staff hit (bosses keep their phases).
 - **Enemy Respawn Delay:** Normal / 2x Longer / 4x Longer / Never for enemies that respawn on a timer.
 - **Easier Overhead Hits:** gives staff swings extra upward reach so flying enemies hovering just above you can be hit.
-- **Unlock All Abilities:** grants every staff spell, the Firefly Lantern, all Scarab bags, all 12 area maps, 7 hearts, full magic and Tricky's commands. Story items (keys, the Golden Root, Rock Candy, spellstones, spirits) are never touched. Requires holding `A` to confirm. While it's on it applies to whichever save you load, and turning it off doesn't remove what it gave, so switch it off before loading a save you want to keep untouched.
+- **Unlock All Abilities:** grants every staff spell, the Firefly Lantern, all Scarab bags, all 12 area maps, 7 hearts, full magic and Tricky's commands. Story items (keys, the Golden Root, Rock Candy, spellstones, spirits) are never touched. It asks you to confirm, then applies only to the save you have loaded. Other saves stay untouched, and the only way to remove it is to erase that save.
 
 ### Trophies
 - **34 achievements:** staff spells, every Krazoa Spirit and Spellstone, the main bosses, collectibles, enemy kill counts, Tricky feeding, completion percentage and more. A banner pops up when one unlocks, and progress already in your save unlocks automatically.

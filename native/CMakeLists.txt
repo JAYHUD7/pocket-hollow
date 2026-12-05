@@ -49,7 +49,7 @@ endif ()
 
 
 if (ANDROID)
-    set(FOXHOLLOW_PATCHABLE_ENTRY_FLAGS "")
+    # Patch pads stay on (4 NOPs per function) so native mods such as planar reflections can hook render code.
     add_compile_options(-flto=thin -fno-math-errno -fno-trapping-math -fomit-frame-pointer)
     add_link_options(-flto=thin -Wl,--icf=safe -Wl,--gc-sections)
 endif ()

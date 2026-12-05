@@ -202,6 +202,7 @@ int playerState35(GameObject* obj, PlayerState* state);
 int playerState34(GameObject* obj, PlayerState* state);
 int playerStateStaffLiftRock(GameObject* obj, PlayerState* state, f32 fv);
 extern u32 fhHoldAMashPulse(void);
+extern int fhUnlockAllActive(void);
 extern int fhHoldAMashHeld(void);
 void playerStagedResetAnimStateAndSyncPosition(GameObject* obj);
 int playerStateStaffBoost(GameObject* obj, PlayerState* state, f32 fv);
@@ -4367,11 +4368,14 @@ int playerStateAimStaff(GameObject* obj, PlayerState* state, f32 fv) {
         f32 t;
         f32 c;
         f32 a;
+        f32 gyx, gyy;
+        fhGyroAim(&gyx, &gyy);
         t = state->baddie.moveInputZ / 56.0f;
         if (fhConfigInvertStaffAimY()) t = -t;
+        t += gyy;
         c = (t < -1.0f) ? -1.0f : ((t > 1.0f) ? 1.0f : t);
         inner->aimInputZ = inner->aimInputZ + interpolate(c - inner->aimInputZ, 0.1f, timeDelta);
-        t = state->baddie.moveInputX / 56.0f;
+        t = state->baddie.moveInputX / 56.0f + gyx;
         c = (t < -1.0f) ? -1.0f : ((t > 1.0f) ? 1.0f : t);
         inner->aimInputX = inner->aimInputX + interpolate(c - inner->aimInputX, 0.1f, timeDelta);
         t = inner->aimInputX;
@@ -5511,6 +5515,8 @@ GameObject* gPlayerPathObject;
 GameObject* gPlayerEggObject;
 static u8 sFhKrystalHidBackpack = 0;
 
+static f32 sFhGyroX; /* gyro aim X carried between the two halves of the blaster aim update */
+
 static void fhPlayerUpdateBackpackVisibility(GameObject* obj, PlayerState* inner) {
     if (inner->characterId == 0) {
         gPlayerEggObject->anim.flags |= 0x4000;
@@ -6042,10 +6048,16 @@ int playerStateOnCloudRunner(GameObject* obj, PlayerState* state) {
             c = c + lbl_803DC6E4;
         }
         if (fhConfigInvertStaffAimY()) c = -c;
+        {
+            f32 gyx, gyy;
+            fhGyroAim(&gyx, &gyy);
+            c += gyy;
+            sFhGyroX = gyx;
+        }
         inner->aimInputZ += interpolate(c - inner->aimInputZ, lbl_803DC6D4, timeDelta);
     }
     {
-        f32 x = state->baddie.moveInputX / 56.0f;
+        f32 x = state->baddie.moveInputX / 56.0f + sFhGyroX;
         f32 c;
         c = (x < -1.0f) ? -1.0f : ((x > 1.0f) ? 1.0f : x);
         inner->aimInputX += interpolate(c - inner->aimInputX, lbl_803DC6D8, timeDelta);
@@ -10225,10 +10237,30 @@ int playerBuildWallPlaneProbe(GameObject* p1, PlayerState* state, TrackBBoxHit* 
     return 0;
 }
 
+/* Quick save: only when Fox/Krystal is on foot under normal control (not climbing, swimming, in a cutscene
+   or a special move), the same test Speed Boost uses. Fills in where to put them back on load. */
+int fhPlayerQuickSaveSpot(f32* pos, s16* angle) {
+    GameObject* obj = Obj_GetPlayerObject();
+    PlayerState* p;
+    if (obj == NULL || obj->extra == NULL) {
+        return 0;
+    }
+    p = (PlayerState*)obj->extra;
+    /* 1 = standing, 2 = moving on foot */
+    if ((p->baddie.controlMode != 1 && p->baddie.controlMode != 2) || p->flags3F0.b20 || p->flags3F0.b08 || p->flags3F0.b04 || p->flags3F0.b02) {
+        return 0;
+    }
+    pos[0] = (&obj->anim.localPosX)[0];
+    pos[1] = (&obj->anim.localPosX)[1];
+    pos[2] = (&obj->anim.localPosX)[2];
+    *angle = obj->anim.rotX;
+    return 1;
+}
+
 static f32 playerFhSpeedBoostMul(PlayerState* p, BaddieState* bs) {
-    static const f32 sFhSpeedMul[4] = {1.0f, 1.25f, 1.5f, 2.0f};
+    static const f32 sFhSpeedMul[6] = {1.0f, 1.25f, 1.5f, 2.0f, 2.5f, 3.0f};
     int sp = fhConfigAmValue(FH_CHEAT_SPEED);
-    if (sp > 0 && sp < 4 && bs->controlMode == 2 && !p->flags3F0.b20 && !p->flags3F0.b08 && !p->flags3F0.b04 &&
+    if (sp > 0 && sp < 6 && bs->controlMode == 2 && !p->flags3F0.b20 && !p->flags3F0.b08 && !p->flags3F0.b04 &&
         !p->flags3F0.b02) {
         return sFhSpeedMul[sp];
     }
@@ -15620,50 +15652,63 @@ static void playerUpdateAchievements(GameObject* obj, PlayerStatus* st) {
     static int sTick;
     unsigned int i;
     int tokens;
-    if ((sTick++ % 30) != 0 || isSaveGameLoading() || getCurUiDll() == 4 || fhCheatsActive()) {
+    unsigned long long cond = 0;     /* state-based achievements whose condition is met right now */
+    unsigned long long counted = 0;  /* counter-based ones (counters never advance with cheats on) */
+    if ((sTick++ % 30) != 0 || isSaveGameLoading() || getCurUiDll() == 4) {
         return;
     }
     for (i = 0; i < sizeof(sBitAch) / sizeof(sBitAch[0]); i++) {
         if (mainGetBit(sBitAch[i][1])) {
-            fhAchUnlock(sBitAch[i][0]);
+            cond |= 1ull << sBitAch[i][0];
         }
     }
     if (st->money >= 200) {
-        fhAchUnlock(23);
+        cond |= 1ull << 23;
     }
     if (st->maxMagic >= 50) {
-        fhAchUnlock(24);
+        cond |= 1ull << 24;
     }
     if (st->maxHealth >= 0x1C) {
-        fhAchUnlock(25);
+        cond |= 1ull << 25;
     }
     tokens = 0;
     for (i = 0xDDC; i <= 0xDE4; i++) {
         tokens += mainGetBit(i) ? 1 : 0;
     }
     if (tokens >= 9) {
-        fhAchUnlock(26);
-    }
-    if (fhAchCounter(FH_ACH_COUNTER_KILLS) >= 100) {
-        fhAchUnlock(27);
-    }
-    if (fhAchCounter(FH_ACH_COUNTER_KILLS) >= 500) {
-        fhAchUnlock(28);
-    }
-    if (fhAchCounter(FH_ACH_COUNTER_TRICKY_FED) >= 25) {
-        fhAchUnlock(29);
+        cond |= 1ull << 26;
     }
     if (gSaveGameData[0x55D] >= 0xBB / 2) {
-        fhAchUnlock(30);
+        cond |= 1ull << 30;
     }
     if (gSaveGameData[0x55D] >= 0xBB) {
-        fhAchUnlock(31);
+        cond |= 1ull << 31;
     }
     if (mainGetBit(0x4B1) && fhConfigAmValue(FH_MOD_DAMAGE_TAKEN) != 0) {
-        fhAchUnlock(32);
+        cond |= 1ull << 32;
+    }
+    if (fhCheatsActive()) {
+        /* Anything reached with cheats on is remembered and won't pay out later. */
+        fhAchBlock(cond);
+        return;
+    }
+    if (fhAchCounter(FH_ACH_COUNTER_KILLS) >= 100) {
+        counted |= 1ull << 27;
+    }
+    if (fhAchCounter(FH_ACH_COUNTER_KILLS) >= 500) {
+        counted |= 1ull << 28;
+    }
+    if (fhAchCounter(FH_ACH_COUNTER_TRICKY_FED) >= 25) {
+        counted |= 1ull << 29;
     }
     if (fhAchCounter(FH_ACH_COUNTER_DEATHS) >= 1) {
-        fhAchUnlock(33);
+        counted |= 1ull << 33;
+    }
+    fhAchAward(cond);
+    for (i = 0; i < 64; i++) {
+        if ((counted >> i) & 1ull) {
+            fhAchUnlock((int)i);
+        }
     }
 }
 
@@ -15675,7 +15720,7 @@ static void playerApplyCheats(GameObject* obj, PlayerState* inner) {
     playerUpdateAchievements(obj, st);
     {
         static int sUnlockTick;
-        if (fhConfigAmValue(FH_MOD_UNLOCK_ALL) != 0 && (sUnlockTick++ % 60) == 0) {
+        if (fhUnlockAllActive() && (sUnlockTick++ % 60) == 0) {  /* per save slot, not a global toggle */
             playerApplyUnlockAll(obj, inner, st);
         }
     }

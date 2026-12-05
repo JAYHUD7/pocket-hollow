@@ -1,3 +1,5 @@
+#include <cstdlib>
+#include <atomic>
 #include "resources.hpp"
 #include "recording.hpp"
 
@@ -304,13 +306,27 @@ void write_texture(TextureRef& ref, ArrayRef<uint8_t> data) noexcept {
   }
 }
 
+// Anisotropic filtering level from the launcher / in-game menu (1..16). Changing it at runtime simply
+// produces new sampler descriptors, which the sampler and bind-group caches pick up on the next draw.
+static std::atomic<int> g_fhAniso{-1};
+extern "C" void aurora_fh_set_aniso(int level) { g_fhAniso.store(std::clamp(level, 1, 16), std::memory_order_relaxed); }
+static u16 fh_aniso() noexcept {
+  int v = g_fhAniso.load(std::memory_order_relaxed);
+  if (v < 0) {
+    const char* e = std::getenv("FOXHOLLOW_ANISO");
+    v = std::clamp(e != nullptr ? std::atoi(e) : 16, 1, 16);
+    g_fhAniso.store(v, std::memory_order_relaxed);
+  }
+  return static_cast<u16>(v);
+}
+
 wgpu::SamplerDescriptor TextureBind::get_descriptor() const noexcept {
   auto [minFilter, mipFilter] = wgpu_filter_mode(texObj.min_filter());
   auto [magFilter, _] = wgpu_filter_mode(texObj.mag_filter());
   const bool mipsEnabled = mipFilter != wgpu::MipmapFilterMode::Undefined;
   float minLod = texObj.min_lod();
   float maxLod = texObj.max_lod();
-  u16 maxAnisotropy = 16;
+  u16 maxAnisotropy = fh_aniso();
   if (ref && ref->isReplacement) {
     minLod = 0.f;
     maxLod = 1000.f;

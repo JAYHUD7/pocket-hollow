@@ -249,9 +249,21 @@ void fhConfigPollLive(void) {
   }
   fclose(f);
 }
+// Cheats and helper mods are off while Hard Mode is on (vanilla, no cheese) (e.g. Infinite Health can't block a hit bigger than the health bar anyway).
+static int fh_is_cheat(int idx) {
+  switch (idx) {
+  case FH_CHEAT_INF_HEALTH: case FH_CHEAT_INF_MAGIC: case FH_CHEAT_MAX_SCARABS: case FH_CHEAT_TRICKY_FULL:
+  case FH_CHEAT_SPEED: case FH_CHEAT_MOON_JUMP: case FH_CHEAT_MAX_RESOURCES: case FH_CHEAT_PERFECT_FEAR:
+  case FH_CHEAT_EASY_FLAME: case FH_CHEAT_ARWING_INV: case FH_CHEAT_OFP_STRAIGHT: case FH_CHEAT_MAX_FUEL: case FH_OPT_CLIMB_SPEED:
+  /* Hard Mode is vanilla: the MODS-tab helpers are off too */
+  case FH_MOD_ONE_HIT_KILL: case FH_MOD_UNLOCK_ALL: case FH_MOD_RESPAWN_DELAY: case FH_MOD_EASY_OVERHEAD: return 1;
+  default: return 0;
+  }
+}
 int fhConfigAmValue(int idx) {
   if (idx < 0 || idx >= FH_AM_CFG_COUNT) return 0;
   fhConfigPollLive();
+  if (sAmCfg[FH_MOD_DAMAGE_TAKEN] != 0 && fh_is_cheat(idx)) return 0;
   return sAmCfg[idx];
 }
 int fhConfigAmethystChar(void) { fhConfigPollLive(); return sAmCfg[0]; }
@@ -280,6 +292,20 @@ JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeSetMoo
 #endif
 
 
+/* Live aspect ratio from the in-game menu: 0 = 16:9, 1 = 20:9, 2 = 4:3 (launcher "o1" order). The JNI call only
+   records it; fhConfigTakePendingScreenStyle() applies it on the game thread. */
+static volatile int sPendingScreenStyle = -1;
+int fhConfigTakePendingScreenStyle(void) {
+  int v = sPendingScreenStyle;
+  if (v < 0) return 0;
+  sPendingScreenStyle = -1;
+  load();
+  sScreenStyle = v == 1 ? FH_SCREEN_STYLE_20X9 : (v == 2 ? FH_SCREEN_STYLE_NARROW : FH_SCREEN_STYLE_WIDE);
+  return 1;
+}
+#ifdef __ANDROID__
+JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeSetScreenStyle(JNIEnv* e, jclass c, jint v) { (void)e; (void)c; sPendingScreenStyle = (v >= 0 && v <= 2) ? v : 0; }
+#endif
 static volatile int gFhDirectKrystal = -1;
 int fhConfigKrystalSwap(void) { if (gFhDirectKrystal >= 0) return gFhDirectKrystal; fhConfigPollLive(); return sAmCfg[12]; }
 #ifdef __ANDROID__
@@ -287,6 +313,7 @@ JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeSetKry
 #endif
 
 static unsigned long long sAchMask;
+static unsigned long long sAchBlocked; /* achievements whose condition was met with cheats on */
 static int sAchCounters[FH_ACH_COUNTER_COUNT];
 static int sAchLoaded;
 static int sAchDirty;
@@ -306,6 +333,7 @@ static void fhAchLoad(void) {
     if (fscanf(f, "%d", &v) != 1) break;
     sAchCounters[i] = v;
   }
+  if (fscanf(f, "%llx", &m) == 1) sAchBlocked = m;
   fclose(f);
 }
 static void fhAchSave(void) {
@@ -317,6 +345,7 @@ static void fhAchSave(void) {
   if (!f) return;
   fprintf(f, "%llx", sAchMask);
   for (int i = 0; i < FH_ACH_COUNTER_COUNT; i++) fprintf(f, " %d", sAchCounters[i]);
+  fprintf(f, " %llx", sAchBlocked);
   fputc('\n', f);
   fclose(f);
   rename(t, p);
@@ -338,6 +367,7 @@ int fhAchUnlock(int id) {
 void fhAchCount(int counter) {
   fhAchLoad();
   if (!sAchLoaded || counter < 0 || counter >= FH_ACH_COUNTER_COUNT) return;
+  if (fhCheatsActive()) return; /* kills / Tricky feeding with cheats on don't count */
   sAchCounters[counter]++;
   sAchDirty = 1;
 }
@@ -347,13 +377,128 @@ int fhAchCounter(int counter) {
   if (sAchDirty) fhAchSave();
   return sAchCounters[counter];
 }
+void fhAchBlock(unsigned long long cond) {
+  fhAchLoad();
+  if (!sAchLoaded) return;
+  const unsigned long long add = cond & ~sAchMask & ~sAchBlocked;
+  if (add) {
+    sAchBlocked |= add;
+    fhAchSave();
+  }
+}
+void fhAchAward(unsigned long long cond) {
+  fhAchLoad();
+  if (!sAchLoaded) return;
+  /* A blocked condition that is no longer met (scarabs spent, a clean save loaded) can be earned again. */
+  const unsigned long long cleared = sAchBlocked & ~cond;
+  if (cleared) {
+    sAchBlocked &= ~cleared;
+    fhAchSave();
+  }
+  const unsigned long long award = cond & ~sAchBlocked & ~sAchMask;
+  for (int id = 0; id < 64; id++)
+    if ((award >> id) & 1ull) fhAchUnlock(id);
+}
+/* ---- Gyro aiming ----
+   Java integrates the gyroscope into yaw/pitch angles (degrees, "phone as a window": turn right = +yaw,
+   tilt top edge away = +pitch) and pushes them here. Aim code asks for an offset relative to where the
+   phone pointed when the current aim session began; going past full deflection drags the reference
+   along (ratchet), so drift never builds up. */
+#include <time.h>
+static volatile int sGyroOn, sGyroInvX, sGyroInvY;
+static volatile float sGyroYaw, sGyroPitch, sGyroFullDeg = 20.0f;
+static float sGyroRefYaw, sGyroRefPitch;
+static double sGyroLastQuery;
+#ifdef __ANDROID__
+JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeSetGyro(JNIEnv* e, jclass c, jint on, jfloat yaw,
+                                                                               jfloat pitch, jfloat fullDeg) {
+  (void)e; (void)c;
+  sGyroYaw = yaw;
+  sGyroPitch = pitch;
+  if (fullDeg > 1.0f) sGyroFullDeg = fullDeg;
+  sGyroInvX = (on & 2) ? 1 : 0; /* bit0 = on, bit1 = invert X, bit2 = invert Y */
+  sGyroInvY = (on & 4) ? 1 : 0;
+  sGyroOn = (on & 1) ? 1 : 0;
+}
+#endif
+extern unsigned int getNewInputs(int port);
+static double fhNowSec(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (double)ts.tv_sec + ts.tv_nsec * 1e-9;
+}
+static float fhGyroAxis(float angle, float* ref, float full) {
+  float off = (angle - *ref) / full;
+  if (off > 1.0f) { *ref = angle - full; off = 1.0f; }
+  if (off < -1.0f) { *ref = angle + full; off = -1.0f; }
+  return off;
+}
+void fhGyroAim(float* outX, float* outY) {
+  *outX = 0.0f;
+  *outY = 0.0f;
+  if (!sGyroOn) return;
+  const double now = fhNowSec();
+  const float yaw = sGyroYaw, pitch = sGyroPitch, full = sGyroFullDeg;
+  /* Left trigger (GC L, from a controller, touch or any remap) re-centers: a tap makes "here" the new center,
+     holding it pauses gyro so the phone can be repositioned. Read raw so the game's own button masks don't hide it. */
+  if (getNewInputs(0) & 0x0040u /* PAD_TRIGGER_L */) {
+    sGyroRefYaw = yaw;
+    sGyroRefPitch = pitch;
+    sGyroLastQuery = now;
+    return;
+  }
+  if (now - sGyroLastQuery > 0.25) {  /* new aim session: wherever the phone points now is center */
+    sGyroRefYaw = yaw;
+    sGyroRefPitch = pitch;
+  }
+  sGyroLastQuery = now;
+  *outX = fhGyroAxis(yaw, &sGyroRefYaw, full);
+  *outY = fhGyroAxis(pitch, &sGyroRefPitch, full);
+  if (sGyroInvX) *outX = -*outX;
+  if (sGyroInvY) *outY = -*outY;
+}
+/* Unlock All Abilities is tied to one save slot: a bitmask of marked slots in unlock_all_slots.cfg.
+   A mark is only cleared when that slot starts a new file (which is the only way to reuse an erased slot). */
+extern int fhQuickSaveCurrentSlot(void);
+static int sUnlockSlots = -1;
+static void fh_unlock_load(void) {
+  if (sUnlockSlots >= 0) return;
+  sUnlockSlots = 0;
+  if (!sHasUserPath) return;
+  char p[1100];
+  snprintf(p, sizeof(p), "%s/unlock_all_slots.cfg", sUserPath);
+  FILE* f = fopen(p, "r");
+  if (!f) return;
+  int v = 0;
+  if (fscanf(f, "%d", &v) == 1) sUnlockSlots = v & 7;
+  fclose(f);
+}
+int fhUnlockAllSlotGet(int slot) {
+  if (slot < 0 || slot > 2) return 0;
+  fh_unlock_load();
+  return (sUnlockSlots >> slot) & 1;
+}
+void fhUnlockAllSlotSet(int slot, int on) {
+  if (slot < 0 || slot > 2) return;
+  fh_unlock_load();
+  int m = on ? (sUnlockSlots | (1 << slot)) : (sUnlockSlots & ~(1 << slot));
+  if (m == sUnlockSlots) return;
+  sUnlockSlots = m;
+  if (!sHasUserPath) return;
+  char p[1100];
+  snprintf(p, sizeof(p), "%s/unlock_all_slots.cfg", sUserPath);
+  FILE* f = fopen(p, "w");
+  if (f) { fprintf(f, "%d\n", m); fclose(f); }
+}
+int fhUnlockAllActive(void) { return fhUnlockAllSlotGet(fhQuickSaveCurrentSlot()); }
+
 int fhCheatsActive(void) {
   static const int ids[] = {FH_CHEAT_INF_HEALTH, FH_CHEAT_INF_MAGIC, FH_CHEAT_MAX_SCARABS, FH_CHEAT_TRICKY_FULL,
-                            FH_CHEAT_SPEED, FH_CHEAT_MOON_JUMP, FH_MOD_ONE_HIT_KILL, FH_MOD_UNLOCK_ALL, FH_CHEAT_MAX_RESOURCES,
+                            FH_CHEAT_SPEED, FH_CHEAT_MOON_JUMP, FH_MOD_ONE_HIT_KILL, FH_CHEAT_MAX_RESOURCES,
                             FH_CHEAT_PERFECT_FEAR, FH_CHEAT_EASY_FLAME, FH_CHEAT_ARWING_INV, FH_CHEAT_OFP_STRAIGHT, FH_CHEAT_MAX_FUEL};
   for (unsigned i = 0; i < sizeof(ids) / sizeof(ids[0]); i++)
     if (fhConfigAmValue(ids[i]) != 0) return 1;
-  return 0;
+  return fhUnlockAllActive();
 }
 
 void* gFhPlayerObj = NULL;

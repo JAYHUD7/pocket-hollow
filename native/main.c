@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <jni.h>
 #include <unistd.h>
 #include <malloc.h>
 #include <sched.h>
@@ -25,25 +26,219 @@
 #include <stdlib.h>
 #include <string.h>
 
-static void fhEnableAndroidAdpfSession(void) {
-  void* lib = dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL);
-  if (!lib) return;
-  typedef void* (*FnGetMgr)(void);
-  typedef void* (*FnCreateSess)(void*, const int32_t*, size_t, int64_t);
-  typedef int (*FnReportWork)(void*, int64_t);
-  FnGetMgr getMgr = (FnGetMgr)dlsym(lib, "APerformanceHint_getManager");
-  FnCreateSess createSess = (FnCreateSess)dlsym(lib, "APerformanceHint_createSession");
-  FnReportWork reportWork = (FnReportWork)dlsym(lib, "APerformanceHint_reportActualWorkDuration");
-  if (getMgr && createSess) {
-    void* mgr = getMgr();
-    if (mgr) {
-      int32_t tids[1] = { (int32_t)gettid() };
-      void* sess = createSess(mgr, tids, 1, 16666667LL);
-      if (sess && reportWork) {
-        reportWork(sess, 16500000LL);
-      }
-    }
+// ADPF: report the real CPU work time of every frame so Android can lower clocks when frames
+// finish early (the old code sent one fake "16.5 of 16.7 ms" report, which kept clocks high).
+// Called from aurora's end_frame on the game thread; the session is created on first call so it
+// is bound to that thread.
+typedef int (*FhFnReportWork)(void*, int64_t);
+static void* sFhAdpfSess;
+static FhFnReportWork sFhAdpfReport;
+static int sFhAdpfTried;
+// Heat guard (launcher / in-game toggle, off by default): when Android reports the phone is near its
+// thermal limit, step the render scale down 0.5 at a time (never below 1.0x) so the GPU cools and 60 fps
+// holds; step back up toward the chosen scale once it has stayed cool for a minute. Uses the NDK thermal
+// API (Android 11+, looked up at runtime); does nothing on phones without it.
+typedef void* (*FhFnThermAcquire)(void);
+typedef float (*FhFnThermHeadroom)(void*, int);
+typedef int (*FhFnThermStatus)(void*);
+static int sFhHgApiTried, sFhHgFrames, sFhHgHot, sFhHgCool, sFhScaleInit;
+static float sFhHgUser, sFhHgCur;
+static void* sFhHgMgr;
+static FhFnThermHeadroom sFhHgHeadroom;
+static FhFnThermStatus sFhHgStatus;
+static int sFhHgEnabled = -1;      // -1 = not read yet (FOXHOLLOW_HEAT_GUARD); written by the in-game menu
+static int sFhPendingScaleX100;   // >0 = new render scale chosen in the in-game menu
+
+void aurora_fh_set_fsr(int on);
+void aurora_fh_set_aniso(int level);
+
+// In-game settings bridge (FoxhollowActivity). These only store values; the game thread applies them.
+JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeSetRenderScale(JNIEnv* e, jclass c, jfloat scale) {
+  (void)e; (void)c;
+  if (scale >= 0.5f && scale <= 8.0f) __atomic_store_n(&sFhPendingScaleX100, (int)(scale * 100.0f + 0.5f), __ATOMIC_RELEASE);
+}
+JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeSetHeatGuard(JNIEnv* e, jclass c, jint on) {
+  (void)e; (void)c;
+  __atomic_store_n(&sFhHgEnabled, on ? 1 : 0, __ATOMIC_RELEASE);
+}
+JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeSetUpscaler(JNIEnv* e, jclass c, jint on) {
+  (void)e; (void)c;
+  aurora_fh_set_fsr(on);
+}
+JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeSetAniso(JNIEnv* e, jclass c, jint level) {
+  (void)e; (void)c;
+  aurora_fh_set_aniso(level);
+}
+
+static int fhHeatGuardApi(void) {
+  if (!sFhHgApiTried) {
+    sFhHgApiTried = 1;
+    void* lib = dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL);
+    FhFnThermAcquire acquire = lib ? (FhFnThermAcquire)dlsym(lib, "AThermal_acquireManager") : NULL;
+    sFhHgHeadroom = lib ? (FhFnThermHeadroom)dlsym(lib, "AThermal_getThermalHeadroom") : NULL;
+    sFhHgStatus = lib ? (FhFnThermStatus)dlsym(lib, "AThermal_getCurrentThermalStatus") : NULL;
+    sFhHgMgr = (acquire && (sFhHgHeadroom || sFhHgStatus)) ? acquire() : NULL;
+    __android_log_print(ANDROID_LOG_INFO, "foxhollow", "heat guard: thermal API %s", sFhHgMgr ? "available" : "unavailable");
   }
+  return sFhHgMgr != NULL;
+}
+
+static void fhApplyScale(float scale) {
+  sFhHgCur = scale;
+  sFhHgHot = sFhHgCool = 0;
+  VISetFrameBufferScale(scale);
+}
+
+extern int setWidescreen(unsigned char v);
+/* Quick save / load requested from the PDA menu; run on the game thread in fhHeatGuardFrame. */
+extern int fhQuickSaveWrite(const char* path);
+extern int fhQuickLoadRead(const char* path);
+extern int fhQuickSaveCurrentSlot(void);
+static volatile int sFhQsRequest;   /* 1 = save, 2 = load */
+static volatile int sFhQsResult;    /* 0 pending/none, 1 ok, -1 not here, -2 error, -3 empty */
+static void fhQuickSavePath(char* out, size_t n, int slot) {
+  const char* u = fhConfigUserPath();
+  snprintf(out, n, "%s/quicksave_slot%d.bin", u ? u : ".", slot + 1);
+}
+static void fhQuickSaveService(void) {
+  int req = sFhQsRequest;
+  if (req == 0) return;
+  sFhQsRequest = 0;
+  int slot = fhQuickSaveCurrentSlot();
+  if (slot < 0 || slot > 2) { sFhQsResult = -1; return; }
+  char path[1100];
+  fhQuickSavePath(path, sizeof(path), slot);
+  sFhQsResult = req == 1 ? fhQuickSaveWrite(path) : fhQuickLoadRead(path);
+}
+extern void fhModsSetHdTextures(int on);
+JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeSetHdTextures(JNIEnv* e, jclass c, jint on) {
+  (void)e; (void)c; fhModsSetHdTextures(on);
+}
+extern void aurora_fh_set_rumble(int pct);
+JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeSetRumble(JNIEnv* e, jclass c, jint pct) {
+  (void)e; (void)c; aurora_fh_set_rumble(pct);
+}
+JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeQuickRequest(JNIEnv* e, jclass c, jint what) {
+  (void)e; (void)c; sFhQsResult = 0; sFhQsRequest = what;
+}
+JNIEXPORT jint JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeQuickResult(JNIEnv* e, jclass c) {
+  (void)e; (void)c; return sFhQsResult;
+}
+extern int fhUnlockAllSlotGet(int slot);
+extern void fhUnlockAllSlotSet(int slot, int on);
+/* Unlock All for the loaded save: -1 no save loaded, 0 not unlocked, 1 unlocked (tied to that slot). */
+JNIEXPORT jint JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeUnlockAllState(JNIEnv* e, jclass c) {
+  (void)e; (void)c;
+  int slot = fhQuickSaveCurrentSlot();
+  if (slot < 0 || slot > 2) return -1;
+  return fhUnlockAllSlotGet(slot);
+}
+JNIEXPORT jint JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeUnlockAllMark(JNIEnv* e, jclass c) {
+  (void)e; (void)c;
+  int slot = fhQuickSaveCurrentSlot();
+  if (slot < 0 || slot > 2) return 0;
+  fhUnlockAllSlotSet(slot, 1);
+  return 1;
+}
+/* Seconds since epoch of the current slot's quick save, 0 if none, -1 if no save file is loaded. */
+JNIEXPORT jlong JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeQuickSaveTime(JNIEnv* e, jclass c) {
+  (void)e; (void)c;
+  int slot = fhQuickSaveCurrentSlot();
+  if (slot < 0 || slot > 2) return -1;
+  char path[1100];
+  fhQuickSavePath(path, sizeof(path), slot);
+  FILE* f = fopen(path, "rb");
+  if (!f) return 0;
+  unsigned char h[12];
+  size_t got = fread(h, 1, sizeof(h), f);
+  fclose(f);
+  if (got != sizeof(h) || memcmp(h, "FHQSAVE1", 8) != 0) return 0;
+  unsigned int t;
+  memcpy(&t, h + 8, 4);
+  return (jlong)t;
+}
+extern int isWidescreen(void);
+static void fhHeatGuardFrame(void) {
+  fhQuickSaveService();
+  if (fhConfigTakePendingScreenStyle()) {  /* aspect ratio changed in the in-game menu */
+    AuroraSetDisplayAspect(fhConfigDisplayAspect());
+    setWidescreen(isWidescreen() ? 1 : 0);
+  }
+  if (!sFhScaleInit) {
+    sFhScaleInit = 1;
+    sFhHgUser = sFhHgCur = fhConfigRenderScale();
+  }
+  // A scale picked in the in-game menu becomes the new target (and resets the guard).
+  const int pending = __atomic_exchange_n(&sFhPendingScaleX100, 0, __ATOMIC_ACQ_REL);
+  if (pending > 0) {
+    sFhHgUser = pending / 100.0f;
+    __android_log_print(ANDROID_LOG_INFO, "foxhollow", "settings: render scale %.2f", sFhHgUser);
+    fhApplyScale(sFhHgUser);
+  }
+  int enabled = __atomic_load_n(&sFhHgEnabled, __ATOMIC_ACQUIRE);
+  if (enabled < 0) {
+    const char* v = getenv("FOXHOLLOW_HEAT_GUARD");
+    enabled = (v != NULL && strcmp(v, "1") == 0) ? 1 : 0;
+    __atomic_store_n(&sFhHgEnabled, enabled, __ATOMIC_RELEASE);
+  }
+  if (!enabled) {
+    if (sFhHgCur != sFhHgUser) fhApplyScale(sFhHgUser);  // guard switched off while lowered: restore
+    return;
+  }
+  if (++sFhHgFrames < 120 || !fhHeatGuardApi()) return;  // check about every 2 s
+  sFhHgFrames = 0;
+  if (sFhHgUser <= 1.0f) return;
+  int hot, cool;
+  const float h = sFhHgHeadroom ? sFhHgHeadroom(sFhHgMgr, 0) : -1.0f;
+  if (h == h && h > 0.0f) {  // h == h: not NaN (NaN = asked too often or unsupported)
+    hot = h >= 0.85f;
+    cool = h <= 0.65f;
+  } else if (sFhHgStatus) {
+    const int st = sFhHgStatus(sFhHgMgr);
+    hot = st >= 2;  // ATHERMAL_STATUS_MODERATE or worse
+    cool = st == 0;
+  } else {
+    return;
+  }
+  sFhHgHot = hot ? sFhHgHot + 1 : 0;
+  sFhHgCool = cool ? sFhHgCool + 1 : 0;
+  // First step after ~6 s hot; further steps wait ~20 s so the GPU has time to cool.
+  const int hotNeeded = sFhHgCur < sFhHgUser ? 10 : 3;
+  float next = sFhHgCur;
+  if (sFhHgHot >= hotNeeded && sFhHgCur > 1.0f) {
+    next = sFhHgCur - 0.5f < 1.0f ? 1.0f : sFhHgCur - 0.5f;
+  } else if (sFhHgCool >= 30 && sFhHgCur < sFhHgUser) {
+    next = sFhHgCur + 0.5f > sFhHgUser ? sFhHgUser : sFhHgCur + 0.5f;
+  }
+  if (next != sFhHgCur) {
+    __android_log_print(ANDROID_LOG_INFO, "foxhollow", "heat guard: scale %.2f -> %.2f (headroom %.2f)", sFhHgCur, next, h);
+    fhApplyScale(next);
+  }
+}
+
+__attribute__((visibility("default"))) void fhAdpfReportFrame(int64_t workNs) {
+  fhHeatGuardFrame();
+  if (!sFhAdpfTried) {
+    sFhAdpfTried = 1;
+    void* lib = dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL);
+    if (!lib) return;
+    typedef void* (*FnGetMgr)(void);
+    typedef void* (*FnCreateSess)(void*, const int32_t*, size_t, int64_t);
+    FnGetMgr getMgr = (FnGetMgr)dlsym(lib, "APerformanceHint_getManager");
+    FnCreateSess createSess = (FnCreateSess)dlsym(lib, "APerformanceHint_createSession");
+    sFhAdpfReport = (FhFnReportWork)dlsym(lib, "APerformanceHint_reportActualWorkDuration");
+    if (!getMgr || !createSess || !sFhAdpfReport) return;
+    void* mgr = getMgr();
+    if (!mgr) return;
+    int64_t targetNs = 16666667LL;
+    const char* fl = getenv("FOXHOLLOW_FRAME_LIMIT");
+    int hz = fl ? atoi(fl) : 60;
+    if (hz >= 30 && hz <= 240) targetNs = 1000000000LL / hz;
+    int32_t tids[1] = { (int32_t)gettid() };
+    sFhAdpfSess = createSess(mgr, tids, 1, targetNs);
+    __android_log_print(ANDROID_LOG_INFO, "foxhollow", "ADPF session %s (target %lld ns)", sFhAdpfSess ? "on" : "unavailable", (long long)targetNs);
+  }
+  if (sFhAdpfSess && workNs > 0) sFhAdpfReport(sFhAdpfSess, workNs);
 }
 
 int gameMain(int argc, char** argv);
@@ -142,11 +337,28 @@ static const char* prepare_directory(const char* path) {
 }
 
 int main(int argc, char* argv[]) { setpriority(PRIO_PROCESS, 0, -19);
-        cpu_set_t bigCores;
-        CPU_ZERO(&bigCores);
-        int nCpu = (int)sysconf(_SC_NPROCESSORS_CONF); if (nCpu < 4) nCpu = 8; for (int c = nCpu / 2; c < nCpu; ++c) { CPU_SET(c, &bigCores); }
-        sched_setaffinity(0, sizeof(bigCores), &bigCores);
-        fhEnableAndroidAdpfSession();
+        // Power: keep the game threads (which inherit this) off the highest-clocked cluster. The game needs
+        // ~15% of one core per thread; the prime cores ran at full clock for it and were the main heat source.
+        // Any phone with a single cluster (or unreadable cpufreq) keeps every core.
+        {
+          int nCpu = (int)sysconf(_SC_NPROCESSORS_CONF);
+          long maxF[64]; long top = 0, low = 0;
+          if (nCpu > 64) nCpu = 64;
+          for (int c = 0; c < nCpu; ++c) {
+            char path[96]; maxF[c] = 0;
+            snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", c);
+            FILE* f = fopen(path, "r");
+            if (f) { if (fscanf(f, "%ld", &maxF[c]) != 1) maxF[c] = 0; fclose(f); }
+            if (maxF[c] > top) top = maxF[c];
+            if (maxF[c] > 0 && (low == 0 || maxF[c] < low)) low = maxF[c];
+          }
+          if (top > 0 && low > 0 && low < top) {
+            cpu_set_t set; CPU_ZERO(&set); int n = 0;
+            for (int c = 0; c < nCpu; ++c) if (maxF[c] > 0 && maxF[c] < top) { CPU_SET(c, &set); ++n; }
+            if (n > 0) sched_setaffinity(0, sizeof(set), &set);
+            __android_log_print(ANDROID_LOG_INFO, "foxhollow", "power: game threads use %d of %d cores (prime cluster excluded)", n, nCpu);
+          }
+        }
         setenv("FOXHOLLOW_USER_DIR", "/storage/emulated/0/pocket-hollow", 0); setenv("FOXHOLLOW_CACHE_DIR", "/storage/emulated/0/pocket-hollow/cache", 0); setenv("FOXHOLLOW_FULLSCREEN", "1", 0); setenv("FOXHOLLOW_BACKEND", "vulkan", 0); setenv("FOXHOLLOW_SCREEN_STYLE", "wide", 0);
   const char* disc;
   fhInstallCrashHandler();
@@ -168,7 +380,7 @@ int main(int argc, char* argv[]) { setpriority(PRIO_PROCESS, 0, -19);
       .cachePath = prepare_directory(fhConfigCachePath()),
       .resourcesPath = NULL,
       .desiredBackend = fhConfigBackend(),
-        .msaa = (getenv("FOXHOLLOW_REMASTER") != NULL && getenv("FOXHOLLOW_REMASTER")[0] == '1') ? 4 : 1,
+        .msaa = 1,
       .logCallback = &log_callback,
       .vsync = fhConfigVsync() != 0,
       .startFullscreen = fhConfigFullscreen() != 0,

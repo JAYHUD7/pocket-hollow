@@ -352,7 +352,19 @@ void waitNextFrame(void) {
         timeDelta = 6.0f;
     }
     if (timeDelta > 0.8f && timeDelta < 1.25f) {
+        /* Snap near-60Hz frames to exactly 1.0 for smooth motion, but keep the
+         * time we drop in a debt counter and pay it back as a whole extra step.
+         * Without this, cutscenes run slower than real time and drift out of
+         * sync with streamed voice audio. */
+        static f32 sFhTimeDebt = 0.0f;
+        sFhTimeDebt += timeDelta - 1.0f;
         timeDelta = 1.0f;
+        if (sFhTimeDebt >= 1.0f) {
+            timeDelta = 2.0f;
+            sFhTimeDebt -= 1.0f;
+        } else if (sFhTimeDebt < -0.5f) {
+            sFhTimeDebt = -0.5f;
+        }
         gFrameStepRemainder = 0.0f;
     }
     {

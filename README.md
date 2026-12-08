@@ -1,4 +1,4 @@
-# Pocket-Hollow v2.0.1 — Open Source Files
+# Pocket-Hollow v2.0.2 — Open Source Files
 
 Contains the Android launcher sources (`android/`) and all 84 modified native C/C++/header port files (`native/`), plus the native `CMakeLists.txt`.
 
@@ -7,7 +7,12 @@ All in-game options live in the PDA menu: press `L3 + R3` together (or the gear 
 ## About 120 FPS
 A 120 FPS build was developed and tested, but it isn't really playable on phones yet: keeping it from overheating took underclocking the device and an active cooling fan, and it still ran hot. Since most phones are passively cooled and can't be underclocked, 120 FPS has been shelved and that work went into the 60 FPS build instead.
 
-## What's New in v2.0.1
+## What's New in v2.0.2
+
+- **Cutscene lip sync fixed.** In long voiced cutscenes, mouths slowly fell behind the voices. Cutscenes advance by the game's frame counter while voices stream in real time, and the port rounded every near-60 Hz frame to exactly one frame, dropping the leftover time. On phones running slightly under 60 FPS, cutscenes ran slow and drifted. `waitNextFrame()` in `pi_videoinit.c` now keeps the dropped time as a debt and pays it back as one extra step once a full frame has built up, so motion stays smooth and cutscenes stay matched to the audio (measured flat at about 0.04 s over an 85-second scene).
+- `native/main.c` is now the file that's actually built (`src/main.c`, with the ADPF frame reporting and Heat Guard code). The copy shipped before was an older, unused one.
+
+## v2.0.1
 
 - **Water reflections need a Snapdragon 8 Elite.** Only 8 Elite-series chips (like the AYN Odin 3) hold 60 FPS with reflections on. An 8 Gen 2 (Red Magic 8 Pro) maxes out its GPU in ThornTail Hollow at any quality or resolution, because reflections redraw the level's geometry a second time. Devices below an 8 Elite get a "Needs a Snapdragon 8 Elite" popup with a Turn On Anyway option, and reflections start off there (turned off once for anyone updating). Detection: `LauncherActivity.reflTier()` (Adreno 8xx = full speed), passed to the game as `FOXHOLLOW_REFL_TIER`.
 

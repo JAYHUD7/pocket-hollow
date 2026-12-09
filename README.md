@@ -1,13 +1,19 @@
-# Pocket-Hollow v2.0.2 — Open Source Files
+# Pocket-Hollow v2.0.3 — Open Source Files
 
-Contains the Android launcher sources (`android/`) and all 84 modified native C/C++/header port files (`native/`), plus the native `CMakeLists.txt`.
+Contains the Android launcher sources (`android/`) and all 86 modified native C/C++/header port files (`native/`), plus the native `CMakeLists.txt`.
 
 All in-game options live in the PDA menu: press `L3 + R3` together (or the gear button), then use `L` / `R` to switch tabs. Move with the D-Pad or stick, press `A` to change a setting and `B` to go back. Settings are saved automatically and most apply instantly.
 
 ## About 120 FPS
 A 120 FPS build was developed and tested, but it isn't really playable on phones yet: keeping it from overheating took underclocking the device and an active cooling fan, and it still ran hot. Since most phones are passively cooled and can't be underclocked, 120 FPS has been shelved and that work went into the 60 FPS build instead.
 
-## What's New in v2.0.2
+## What's New in v2.0.3
+
+- **Sewer gates softlock fixed.** `native/251.c` (pressure plates): a plate rising back up only released its game bit when it overshot its rest height (`>`). At a fixed 60 FPS the 0.125-per-frame rise lands exactly on that height, so the plate stopped there with the bit stuck on. In the sewer between ThornTail Hollow and SnowHorn Wastes this left both portcullis gates "open", and each open gate blocks the top of the other, trapping the player. The release check is now `>=`. Saves with a stuck plate recover on load.
+- **USB-C clip-on controllers (Razer Kishi etc.) work in-game.** `native/window.cpp`: on Android, SDL's HIDAPI joystick driver is turned off (it claimed XInput USB pads but needed a USB permission that never shows in-game, so the pad went dead). Android's own input stack now handles every pad. HIDAPI stays on for the GameCube adapter only.
+- **Possible fix for garbled text on the Galaxy S26 Ultra (Adreno 840), untested on that phone.** `native/encoding.cpp`: when a texture upload needed row padding (bytesPerRow not a multiple of 256, which in practice means the game's font pages), it's now copied one block row at a time, so a driver that ignores the buffer row pitch can't shear it. Unpadded uploads are unchanged.
+
+## v2.0.2
 
 - **Cutscene lip sync fixed.** In long voiced cutscenes, mouths slowly fell behind the voices. Cutscenes advance by the game's frame counter while voices stream in real time, and the port rounded every near-60 Hz frame to exactly one frame, dropping the leftover time. On phones running slightly under 60 FPS, cutscenes ran slow and drifted. `waitNextFrame()` in `pi_videoinit.c` now keeps the dropped time as a debt and pays it back as one extra step once a full frame has built up, so motion stays smooth and cutscenes stay matched to the audio (measured flat at about 0.04 s over an 85-second scene).
 - `native/main.c` is now the file that's actually built (`src/main.c`, with the ADPF frame reporting and Heat Guard code). The copy shipped before was an older, unused one.

@@ -7,6 +7,7 @@
 #include "pipeline_cache.hpp"
 #include "tex_copy_conv.hpp"
 #include "tex_palette_conv.hpp"
+#include "texture.hpp"
 #include "../gx/gx.hpp"
 #include "../gx/pipeline.hpp"
 #include "../gx/viewport_depth.hpp"
@@ -394,7 +395,26 @@ void copy_staging_to_high_water(wgpu::CommandEncoder& cmd, FramePacket& frame, c
               },
           .buffer = item.buffer ? item.buffer : staging_buffer(frame.stagingBuffer),
       };
-      cmd.CopyBufferToTexture(&buf, &item.tex, &item.size);
+      // Some Qualcomm drivers (Adreno 840 / S26 Ultra) ignore bufferRowLength when it is wider than the
+      // copy, so padded rows land shifted and the texture comes out sheared (garbled game text, whose
+      // font pages have non-64-texel widths). When a row needed padding, copy one block row at a time
+      // so the row pitch never matters. Unpadded textures (nearly all of them) keep the single copy.
+      const uint32_t alignedRow = buf.layout.bytesPerRow;
+      if (alignedRow != item.layout.bytesPerRow && item.size.depthOrArrayLayers == 1 && item.size.height > 0) {
+        const auto info = format_info(item.tex.texture.GetFormat());
+        const uint32_t blockH = info.blockHeight != 0 ? info.blockHeight : 1;
+        wgpu::TexelCopyBufferInfo rowBuf = buf;
+        wgpu::TexelCopyTextureInfo rowTex = item.tex;
+        rowBuf.layout.rowsPerImage = 1;
+        const wgpu::Extent3D rowSize{.width = item.size.width, .height = blockH, .depthOrArrayLayers = 1};
+        for (uint32_t y = 0, blockRow = 0; y < item.size.height; y += blockH, ++blockRow) {
+          rowBuf.layout.offset = buf.layout.offset + static_cast<uint64_t>(blockRow) * alignedRow;
+          rowTex.origin.y = item.tex.origin.y + y;
+          cmd.CopyBufferToTexture(&rowBuf, &rowTex, &rowSize);
+        }
+      } else {
+        cmd.CopyBufferToTexture(&buf, &item.tex, &item.size);
+      }
     }
     frame.copied.textureUpload = highWater.textureUpload;
     frame.copied.textureUploadCount = op.textureUploads.size();

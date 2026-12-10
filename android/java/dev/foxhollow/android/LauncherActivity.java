@@ -220,7 +220,7 @@ public class LauncherActivity extends Activity {
     optRow(gPage, "Anisotropic", 3); optRow(gPage, "Language", 5);
 
     LinearLayout cPage = makeTabPage(pageHost, 2); LinearLayout mPage = makeTabPage(pageHost, 3);
-    if (getPackageName().endsWith(".remaster")) iosSwitchRow(mPage, "Remaster Textures (4K)", 14); else iosSwitchRow(mPage, "HD Texture Pack (4x)", 0); iosSwitchRow(mPage, "Water Reflections", 1); iosSwitchRow(mPage, "Hold-A Auto-Mash", 2); iosSwitchRow(mPage, "Extra Options", 13); buildControlsTab(cPage);
+    if (getPackageName().endsWith(".remaster")) iosSwitchRow(mPage, "Remaster Textures (4K)", 14); else iosSwitchRow(mPage, "HD Texture Pack (4x)", 0); iosSwitchRow(mPage, "Water Reflections", 1); iosSwitchRow(mPage, "Hold-A Auto-Mash", 2); iosSwitchRow(mPage, "Extra Options", 13); if (!getPackageName().endsWith(".remaster")) buildCustomTexRows(mPage); buildControlsTab(cPage);
 
     LinearLayout sPage = makeTabPage(pageHost, 4);
     iosSwitchRow(sPage, "FPS Counter", 3); iosSwitchRow(sPage, "Frame Time (ms)", 6); iosSwitchRow(sPage, "CPU / SoC Temp (\u00B0C)", 4);
@@ -230,6 +230,87 @@ public class LauncherActivity extends Activity {
     LinearLayout bPage = makeTabPage(pageHost, 5); buildSavesPage(bPage);
 
     setContentView(outer); loadPrefs(); refresh(); selectTab(curTab); outer.post(this::hideSystemBars);
+  }
+  // ================= Custom texture pack =================
+  // A Dolphin-format pack (tex1_*.png / .dds) the player picks as a .zip. It is unpacked into mods/zz.custom-textures,
+  // which loads after the HD pack, so its textures win where both replace the same one. On/off here or in the in-game
+  // GRAPHICS tab ("Custom Texture Pack", pref custom_tex_on).
+  static final int REQ_TEX_IMPORT = 7103;
+  TextView texUseVal, texStatus; boolean texBusy = false;
+  File customTexDir() { return new File(new File(baseDir, "mods"), "zz.custom-textures"); }
+  org.json.JSONObject customTexInfo() {
+    File mj = new File(customTexDir(), "mod.json"); if (!mj.exists()) return null;
+    try (FileInputStream in = new FileInputStream(mj)) { byte[] b = new byte[(int) mj.length()]; int o = 0; while (o < b.length) { int r = in.read(b, o, b.length - o); if (r < 0) break; o += r; } return new org.json.JSONObject(new String(b, 0, o, "UTF-8")); } catch (Throwable t) { return new org.json.JSONObject(); }
+  }
+  TextView texActionRow(LinearLayout p, String label, String value, Runnable onClick) {
+    LinearLayout r = new LinearLayout(this); r.setOrientation(LinearLayout.HORIZONTAL); r.setGravity(Gravity.CENTER_VERTICAL); prep(r);
+    r.setBackground(focusBg(0xFF121826, 0xFF0E131F, 10, 0xFF1F2A40, 0xFFF59E0B)); r.setPadding(spx(12), spx(9), spx(12), spx(9));
+    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.setMargins(0, 0, 0, spx(5));
+    TextView tk = new TextView(this); tk.setText(label); tk.setTextColor(0xFFF1F5F9); tk.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(11.5f)); tk.setTypeface(Typeface.DEFAULT_BOLD); tk.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
+    TextView tv = new TextView(this); tv.setText(value); tv.setTextColor(0xFFFACC15); tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(10.5f)); tv.setTypeface(Typeface.DEFAULT_BOLD);
+    r.setOnClickListener(w -> onClick.run()); r.addView(tk); r.addView(tv); p.addView(r, lp); return tv;
+  }
+  void pickTexturePack() {
+    if (texBusy) return;
+    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT); i.addCategory(Intent.CATEGORY_OPENABLE); i.setType("*/*");
+    i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/zip", "application/x-zip-compressed", "application/octet-stream"});
+    try { startActivityForResult(i, REQ_TEX_IMPORT); } catch (Throwable t) { texMsg("No file picker available", 0xFFF87171); }
+  }
+  void refreshTexRows() {
+    runOnUiThread(() -> {
+      org.json.JSONObject info = customTexInfo(); boolean on = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("custom_tex_on", true);
+      if (texUseVal != null) { texUseVal.setText(info == null ? "NONE ▸" : (on ? "ON" : "OFF")); texUseVal.setTextColor(info == null ? 0xFF64748B : (on ? 0xFF4ADE80 : 0xFFFACC15)); }
+      if (texStatus != null && !texBusy) { texStatus.setTextColor(0xFF94A3B8); texStatus.setText(info == null
+        ? "Add your own Dolphin texture pack for Star Fox Adventures (USA, GSAE01): a .zip with tex1_ .png or .dds files. It goes on top of the HD pack."
+        : "Installed: " + info.optString("name", "Custom pack") + "  ·  " + info.optInt("textures", 0) + " textures. Switch it on/off here or in game (Extra Options ▸ GRAPHICS)."); }
+    });
+  }
+  void texMsg(String m, int color) { runOnUiThread(() -> { if (texStatus != null) { texStatus.setText(m); texStatus.setTextColor(color); } }); }
+  void buildCustomTexRows(LinearLayout p) {
+    texUseVal = texActionRow(p, "Custom Texture Pack", "", () -> {
+      if (texBusy) return; if (customTexInfo() == null) { pickTexturePack(); return; }
+      SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE); sp.edit().putBoolean("custom_tex_on", !sp.getBoolean("custom_tex_on", true)).apply(); refreshTexRows(); });
+    texActionRow(p, "Import Texture Pack (.zip)", "PICK ZIP ▸", this::pickTexturePack);
+    final TextView[] rmRef = {null};
+    rmRef[0] = texActionRow(p, "Remove Texture Pack", "REMOVE ▸", () -> {
+      if (texBusy) return; org.json.JSONObject info = customTexInfo(); if (info == null) { texMsg("No custom texture pack installed.", 0xFF94A3B8); return; }
+      FoxhollowActivity.pdaConfirm(this, rmRef[0], "Remove texture pack?", "Deletes \"" + info.optString("name", "Custom pack") + "\" from this device. The HD pack is not touched.", "Remove", "Cancel", () -> {
+        texBusy = true; texMsg("Removing...", 0xFF94A3B8);
+        new Thread(() -> { texDeleteTree(customTexDir()); texBusy = false; texMsg("Texture pack removed.", 0xFF4ADE80); refreshTexRows(); }).start(); }, null); });
+    texStatus = new TextView(this); texStatus.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(10)); texStatus.setTypeface(Typeface.DEFAULT_BOLD); texStatus.setPadding(spx(4), spx(4), spx(4), spx(6)); p.addView(texStatus);
+    refreshTexRows();
+  }
+  static void texDeleteTree(File f) { if (f == null || !f.exists()) return; File[] k = f.listFiles(); if (k != null) for (File c : k) { if (c.isDirectory()) texDeleteTree(c); else c.delete(); } f.delete(); }
+  void importTexturePack(final Uri u) {
+    if (texBusy) return; texBusy = true; texMsg("Importing texture pack...", 0xFF94A3B8);
+    new Thread(() -> {
+      File md = new File(baseDir, "mods"); md.mkdirs(); File tmp = new File(md, ".custom-textures-tmp"); texDeleteTree(tmp); File td = new File(tmp, "textures"); td.mkdirs();
+      String name = "Custom pack";
+      try (android.database.Cursor c = getContentResolver().query(u, new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) { if (c != null && c.moveToFirst() && !c.isNull(0)) name = c.getString(0).replaceAll("(?i)\\.zip$", ""); } catch (Throwable ignored) {}
+      int n = 0; byte[] buf = new byte[65536];
+      try (ZipInputStream zin = new ZipInputStream(new BufferedInputStream(getContentResolver().openInputStream(u), 1 << 16))) {
+        ZipEntry ze;
+        while ((ze = zin.getNextEntry()) != null) {
+          if (ze.isDirectory()) continue;
+          String en = ze.getName(); String base = en.substring(Math.max(en.lastIndexOf('/'), en.lastIndexOf('\\')) + 1); String lo = base.toLowerCase(java.util.Locale.ROOT);
+          if (!lo.startsWith("tex1_") || !(lo.endsWith(".png") || lo.endsWith(".dds"))) continue;  // only Dolphin texture files; flattened, so no paths can escape
+          try (OutputStream out = new FileOutputStream(new File(td, base))) { int r; while ((r = zin.read(buf)) > 0) out.write(buf, 0, r); }
+          n++; if (n % 250 == 0) texMsg("Importing texture pack...  " + n + " textures", 0xFF94A3B8);
+        }
+      } catch (Throwable t) {
+        texDeleteTree(tmp); texBusy = false; texMsg("Import failed: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()) + ". Is it a .zip with enough free space?", 0xFFF87171); return;
+      }
+      { String[] got = td.list(); n = got != null ? got.length : 0; }  // unique files (packs can repeat a name in two folders)
+      if (n == 0) { texDeleteTree(tmp); texBusy = false; texMsg("No textures found. The zip needs Dolphin texture files (tex1_ ... .png or .dds).", 0xFFF87171); return; }
+      try {
+        org.json.JSONObject mj = new org.json.JSONObject(); mj.put("id", "zz.custom-textures"); mj.put("name", name); mj.put("version", "1.0.0"); mj.put("author", "Imported"); mj.put("description", "Custom texture pack imported in the launcher"); mj.put("enabled", true); mj.put("textures", n);
+        try (OutputStream out = new FileOutputStream(new File(tmp, "mod.json"))) { out.write(mj.toString(2).getBytes("UTF-8")); }
+        File dst = customTexDir(); texDeleteTree(dst); if (!tmp.renameTo(dst)) throw new IOException("could not move the pack into place");
+      } catch (Throwable t) { texDeleteTree(tmp); texBusy = false; texMsg("Import failed: " + t.getMessage(), 0xFFF87171); return; }
+      getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("custom_tex_on", true).apply();
+      texBusy = false; texMsg("Imported \"" + name + "\": " + n + " textures. It's on.", 0xFF4ADE80);
+      final int fn = n; runOnUiThread(() -> Toast.makeText(this, "Texture pack imported: " + fn + " textures", Toast.LENGTH_LONG).show()); refreshTexRows();
+    }).start();
   }
   // ================= SAVES: export / import =================
   // A backup is a zip of everything that is "your progress": the memory card (raw image + GCI folder), quick saves,
@@ -529,6 +610,7 @@ public class LauncherActivity extends Activity {
     final Uri u = d.getData();
     if (req == REQ_SAVE_EXPORT) { exportSavesTo(u); return; }
     if (req == REQ_SAVE_IMPORT) { confirmImport(u); return; }
+    if (req == REQ_TEX_IMPORT) { importTexturePack(u); return; }
     try { getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (Throwable ignored) {}
     if (req == REQ_ISO) {
       busy(true, "Importing legal disc..."); setProgPermille(10);
@@ -779,7 +861,7 @@ public class LauncherActivity extends Activity {
         i.putExtra("FOXHOLLOW_USER_DIR", baseDir.getAbsolutePath()); i.putExtra("FOXHOLLOW_DISC", new File(baseDir, "game.iso").getAbsolutePath());
         i.putExtra("FOXHOLLOW_MEMORY_CARD", new File(baseDir, "MemoryCardA.USA.raw").getAbsolutePath()); i.putExtra("FOXHOLLOW_AUTOSAVE", new File(baseDir, "autosave.bin").getAbsolutePath());
         i.putExtra("FOXHOLLOW_CACHE_DIR", new File(baseDir, "cache").getAbsolutePath());
-        i.putExtra("FOXHOLLOW_HD_TEXTURES", (!getPackageName().endsWith(".remaster") && Array.getBoolean(togState, 0)) ? "1" : "0"); i.putExtra("FOXHOLLOW_REFLECTIONS", Array.getBoolean(togState, 1) ? "1" : "0");
+        i.putExtra("FOXHOLLOW_CUSTOM_TEXTURES", getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("custom_tex_on", true) ? "1" : "0"); i.putExtra("FOXHOLLOW_HD_TEXTURES", (!getPackageName().endsWith(".remaster") && Array.getBoolean(togState, 0)) ? "1" : "0"); i.putExtra("FOXHOLLOW_REFLECTIONS", Array.getBoolean(togState, 1) ? "1" : "0");
         i.putExtra("FOXHOLLOW_HOLD_A", Array.getBoolean(togState, 2) ? "1" : "0"); i.putExtra("FOXHOLLOW_AMETHYST_MOD", Array.getBoolean(togState, 13) ? "1" : "0"); i.putExtra("FOXHOLLOW_TOUCH_CONTROLS", Array.getBoolean(togState, 10) ? "1" : "0"); i.putExtra("FOXHOLLOW_TOUCH_HYBRID", Array.getBoolean(togState, 12) ? "1" : "0");  i.putExtra("FOXHOLLOW_TOUCH_HAPTICS", Array.getBoolean(togState, 11) ? "1" : "0"); String[] tsc = {"0.85", "1.0", "1.15", "1.30"}; i.putExtra("FOXHOLLOW_TOUCH_SCALE", (String) Array.get(tsc, Array.getInt(optIdx, 9))); i.putExtra("FOXHOLLOW_SHOW_FPS", Array.getBoolean(togState, 3) ? "1" : "0"); i.putExtra("FOXHOLLOW_SHOW_TEMP", Array.getBoolean(togState, 4) ? "1" : "0");
         i.putExtra("FOXHOLLOW_SHOW_FRAMETIME", Array.getBoolean(togState, 6) ? "1" : "0"); i.putExtra("FOXHOLLOW_SHOW_BATTERY", Array.getBoolean(togState, 7) ? "1" : "0");
         i.putExtra("FOXHOLLOW_SHOW_RAM", Array.getBoolean(togState, 8) ? "1" : "0"); i.putExtra("FOXHOLLOW_SHOW_CPU_FREQ", Array.getBoolean(togState, 9) ? "1" : "0");
@@ -856,6 +938,6 @@ public class LauncherActivity extends Activity {
   void secHdr(LinearLayout p, String t, boolean g) { TextView h = new TextView(this); h.setText(t); h.setTextColor(0xFF94A3B8); h.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(9.5f)); h.setTypeface(Typeface.DEFAULT_BOLD); h.setLetterSpacing(0.08f); LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.setMargins(spx(4), g ? spx(8) : spx(2), 0, spx(5)); p.addView(h, lp); }
   void actionRow(LinearLayout p, String l, String tag, int col, Runnable fn) { LinearLayout r = new LinearLayout(this); r.setOrientation(LinearLayout.HORIZONTAL); r.setGravity(Gravity.CENTER_VERTICAL); prep(r); r.setBackground(focusBg(0xFF121826, 0xFF0E131F, 10, 0xFF1F2A40, 0xFFF59E0B)); r.setPadding(spx(12), spx(7), spx(12), spx(7)); LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.setMargins(0, 0, 0, spx(5)); TextView tk = new TextView(this); tk.setText(l); tk.setTextColor(0xFFF1F5F9); tk.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(11.5f)); tk.setTypeface(Typeface.DEFAULT_BOLD); tk.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f)); TextView tv = new TextView(this); tv.setText(tag); tv.setTextColor(col); tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(11.5f)); tv.setTypeface(Typeface.DEFAULT_BOLD); r.setOnClickListener(w -> fn.run()); r.addView(tk); r.addView(tv); p.addView(r, lp); }
   void bindRow(LinearLayout p, final int slot, final SharedPreferences sp) { int[] defs = activeDefaults(sp); int pt = activePadType(sp); int kc = sp.getInt("kc_" + slot, Array.getInt(defs, slot)); LinearLayout r = new LinearLayout(this); r.setOrientation(LinearLayout.HORIZONTAL); r.setGravity(Gravity.CENTER_VERTICAL); prep(r); r.setBackground(focusBg(0xFF121826, 0xFF0E131F, 10, 0xFF1F2A40, 0xFFF59E0B)); r.setPadding(spx(12), spx(7), spx(12), spx(7)); LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.setMargins(0, 0, 0, spx(5)); TextView tk = new TextView(this); tk.setText((String) Array.get(gcLbl, slot)); tk.setTextColor(0xFFF1F5F9); tk.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(11.5f)); tk.setTypeface(Typeface.DEFAULT_BOLD); tk.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f)); TextView tv = new TextView(this); tv.setText(kcName(kc, pt)); tv.setTextColor(0xFFFACC15); tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(11.5f)); tv.setTypeface(Typeface.DEFAULT_BOLD); Array.set(bindTxt, slot, tv); r.setOnClickListener(w -> promptBind(slot, sp)); r.addView(tk); r.addView(tv); p.addView(r, lp); }
-  void promptBind(int slot, SharedPreferences sp) { int pt = activePadType(sp); Dialog d = new Dialog(this) { void bc(int kc) { sp.edit().putInt("kc_" + slot, kc).putBoolean("kc_custom", true).apply(); TextView tv = (TextView) Array.get(bindTxt, slot); if (tv != null) tv.setText(kcName(kc, pt)); dismiss(); } @Override public boolean dispatchKeyEvent(KeyEvent e) { if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) bc(e.getKeyCode()); return true; } @Override public boolean dispatchGenericMotionEvent(MotionEvent e) { float l2 = Math.max(e.getAxisValue(MotionEvent.AXIS_LTRIGGER), e.getAxisValue(MotionEvent.AXIS_BRAKE)), r2 = Math.max(e.getAxisValue(MotionEvent.AXIS_RTRIGGER), e.getAxisValue(MotionEvent.AXIS_GAS)); if (l2 > 0.55f) { bc(-102); return true; } if (r2 > 0.55f) { bc(-103); return true; } return super.dispatchGenericMotionEvent(e); } }; d.requestWindowFeature(Window.FEATURE_NO_TITLE); d.setCancelable(false); LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(spx(22), spx(18), spx(22), spx(14)); box.setBackground(boxBg(0xFF121826, 0xFF0E131F, 12, 1.5f, 0xFFF59E0B)); TextView t1 = new TextView(this); t1.setText((String) Array.get(gcLbl, slot)); t1.setTextColor(0xFFFACC15); t1.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(15)); t1.setTypeface(Typeface.DEFAULT_BOLD); box.addView(t1); TextView t2 = new TextView(this); t2.setText("Waiting for input..."); t2.setTextColor(0xFFE2E8F0); t2.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(12)); t2.setPadding(0, spx(8), 0, spx(16)); box.addView(t2); LinearLayout row = new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(Gravity.END); TextView clr = new TextView(this); clr.setText("CLEAR"); clr.setTextColor(0xFFF87171); clr.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(11)); clr.setTypeface(Typeface.DEFAULT_BOLD); clr.setPadding(spx(12), spx(6), spx(12), spx(6)); clr.setFocusable(false); clr.setOnClickListener(v -> { sp.edit().putInt("kc_" + slot, -1).putBoolean("kc_custom", true).apply(); TextView tv = (TextView) Array.get(bindTxt, slot); if (tv != null) tv.setText("Unbound"); d.dismiss(); }); TextView cnl = new TextView(this); cnl.setText("CANCEL"); cnl.setTextColor(0xFF94A3B8); cnl.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(11)); cnl.setTypeface(Typeface.DEFAULT_BOLD); cnl.setPadding(spx(12), spx(6), spx(4), spx(6)); cnl.setFocusable(false); cnl.setOnClickListener(v -> d.dismiss()); row.addView(clr); row.addView(cnl); box.addView(row, new LinearLayout.LayoutParams(-1, -2)); applyLang(box); d.setContentView(box); d.show(); }
+  void promptBind(int slot, SharedPreferences sp) { int pt = activePadType(sp); Dialog d = new Dialog(this) { void bc(int kc) { int ck = sp.getInt("am_2", 1) != 0 ? sp.getInt("cam360_key", KeyEvent.KEYCODE_BUTTON_THUMBR) : 0, mk = sp.getInt("cmenu_key", KeyEvent.KEYCODE_BUTTON_THUMBL); if (kc != 0 && (kc == ck || kc == mk)) { Toast.makeText(LauncherActivity.this, kcName(kc, pt) + " is your " + (kc == ck ? "360\u00B0 Cam" : "C-Menu") + " button (in-game Extra Options > Controls). Pick another button or change that first.", Toast.LENGTH_LONG).show(); return; } sp.edit().putInt("kc_" + slot, kc).putBoolean("kc_custom", true).apply(); TextView tv = (TextView) Array.get(bindTxt, slot); if (tv != null) tv.setText(kcName(kc, pt)); dismiss(); } @Override public boolean dispatchKeyEvent(KeyEvent e) { if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) bc(e.getKeyCode()); return true; } @Override public boolean dispatchGenericMotionEvent(MotionEvent e) { float l2 = Math.max(e.getAxisValue(MotionEvent.AXIS_LTRIGGER), e.getAxisValue(MotionEvent.AXIS_BRAKE)), r2 = Math.max(e.getAxisValue(MotionEvent.AXIS_RTRIGGER), e.getAxisValue(MotionEvent.AXIS_GAS)); if (l2 > 0.55f) { bc(-102); return true; } if (r2 > 0.55f) { bc(-103); return true; } return super.dispatchGenericMotionEvent(e); } }; d.requestWindowFeature(Window.FEATURE_NO_TITLE); d.setCancelable(false); LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(spx(22), spx(18), spx(22), spx(14)); box.setBackground(boxBg(0xFF121826, 0xFF0E131F, 12, 1.5f, 0xFFF59E0B)); TextView t1 = new TextView(this); t1.setText((String) Array.get(gcLbl, slot)); t1.setTextColor(0xFFFACC15); t1.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(15)); t1.setTypeface(Typeface.DEFAULT_BOLD); box.addView(t1); TextView t2 = new TextView(this); t2.setText("Waiting for input..."); t2.setTextColor(0xFFE2E8F0); t2.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(12)); t2.setPadding(0, spx(8), 0, spx(16)); box.addView(t2); LinearLayout row = new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(Gravity.END); TextView clr = new TextView(this); clr.setText("CLEAR"); clr.setTextColor(0xFFF87171); clr.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(11)); clr.setTypeface(Typeface.DEFAULT_BOLD); clr.setPadding(spx(12), spx(6), spx(12), spx(6)); clr.setFocusable(false); clr.setOnClickListener(v -> { sp.edit().putInt("kc_" + slot, -1).putBoolean("kc_custom", true).apply(); TextView tv = (TextView) Array.get(bindTxt, slot); if (tv != null) tv.setText("Unbound"); d.dismiss(); }); TextView cnl = new TextView(this); cnl.setText("CANCEL"); cnl.setTextColor(0xFF94A3B8); cnl.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(11)); cnl.setTypeface(Typeface.DEFAULT_BOLD); cnl.setPadding(spx(12), spx(6), spx(4), spx(6)); cnl.setFocusable(false); cnl.setOnClickListener(v -> d.dismiss()); row.addView(clr); row.addView(cnl); box.addView(row, new LinearLayout.LayoutParams(-1, -2)); applyLang(box); d.setContentView(box); d.show(); }
   void buildControlsTab(LinearLayout p) { SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE); if (!sp.getBoolean("kc_custom", false) && activePadType(sp) == 3) applyProfileDefaults(sp); secHdr(p, "ON-SCREEN TOUCH", false); iosSwitchRow(p, "On-Screen Touch Controls", 10); iosSwitchRow(p, "Touch Haptic Vibration", 11); iosSwitchRow(p, "Keep Touch With Controller (Accessibility)", 12); actionRow(p, "Set Custom Touch Layout & Size", "Edit \u203A", 0xFF34D399, () -> openTouchLayoutEditor()); actionRow(p, "Reset Touch Layout & Sizes", "Reset \u203A", 0xFF94A3B8, () -> { getSharedPreferences("fh_touch_cfg", MODE_PRIVATE).edit().clear().apply(); Toast.makeText(this, LauncherStrings.tr("Touch layout & sizes reset"), Toast.LENGTH_SHORT).show(); }); secHdr(p, "CONTROLLER PROFILE", true); LinearLayout pr = new LinearLayout(this); pr.setOrientation(LinearLayout.HORIZONTAL); pr.setGravity(Gravity.CENTER_VERTICAL); prep(pr); pr.setBackground(focusBg(0xFF121826, 0xFF0E131F, 10, 0xFF1F2A40, 0xFFF59E0B)); pr.setPadding(spx(12), spx(7), spx(12), spx(7)); LinearLayout.LayoutParams lpPr = new LinearLayout.LayoutParams(-1, -2); lpPr.setMargins(0, 0, 0, spx(5)); TextView pk = new TextView(this); pk.setText("Controller Button Layout"); pk.setTextColor(0xFFF1F5F9); pk.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(11.5f)); pk.setTypeface(Typeface.DEFAULT_BOLD); pk.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f)); TextView pv = new TextView(this); pv.setText(profLabel(sp) + " \u25BE"); pv.setTextColor(0xFF38BDF8); pv.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(11.5f)); pv.setTypeface(Typeface.DEFAULT_BOLD); pr.setOnClickListener(w -> { sp.edit().putInt("pad_prof", (sp.getInt("pad_prof", 0) + 1) % 4).apply(); pv.setText(profLabel(sp) + " \u25BE"); applyProfileDefaults(sp); }); pr.addView(pk); pr.addView(pv); p.addView(pr, lpPr); secHdr(p, "BUTTONS", true); for (int idx : new int[]{0, 1, 2, 3, 6, 7}) bindRow(p, idx, sp); secHdr(p, "TRIGGERS", true); for (int idx : new int[]{4, 5}) bindRow(p, idx, sp); secHdr(p, "D-PAD", true); for (int idx : new int[]{8, 9, 10, 11}) bindRow(p, idx, sp); secHdr(p, "DEFAULTS", true); actionRow(p, "Reset Controller Mapping", "Default \u203A", 0xFFF87171, () -> { applyProfileDefaults(sp); Toast.makeText(this, LauncherStrings.tr("Reset to " + profLabel(sp)), Toast.LENGTH_SHORT).show(); }); }
 }

@@ -408,6 +408,8 @@ extern short gCMenuScrollTimer;
 extern short gCMenuPrevStickX;
 extern u8 cMenuOpen;
 extern short gCMenuOpenAnim;
+int fhCMenuReqActive(void);
+void fhCMenuReqClear(void);
 extern int gTrickyHudItemMask;
 extern char sTemplateProgressCounterFormat[];
 typedef struct CounterText
@@ -7884,8 +7886,9 @@ void cMenuRun(void)
                         }
                     }
                 }
-                else if ((int)gCMenuButtons & PAD_BUTTON_B)
+                else if (((int)gCMenuButtons & PAD_BUTTON_B) || fhCMenuReqActive())
                 {
+                    fhCMenuReqClear();  /* 360 cam C-Menu button pressed again closes the menu */
                     Sfx_PlayFromObject(0, SFXTRIG_laser_pickup);
                     cMenuOpen = 0;
                 }
@@ -8591,6 +8594,7 @@ void GameUI_frameEnd(void)
                 Sfx_PlayFromObject(0, SFXTRIG_menu_fox_select);
             }
             cMenuOpen = 1;
+            fhCMenuReqClear();
             *(u8*)&cMenuState = shouldOpenCMenu;
             gCMenuButtons = 0;
             gCMenuScrollVel = 0;

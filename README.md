@@ -1,4 +1,4 @@
-# Pocket-Hollow v2.0.3 — Open Source Files
+# Pocket-Hollow v2.0.4 — Open Source Files
 
 Contains the Android launcher sources (`android/`) and all 86 modified native C/C++/header port files (`native/`), plus the native `CMakeLists.txt`.
 
@@ -7,7 +7,14 @@ All in-game options live in the PDA menu: press `L3 + R3` together (or the gear 
 ## About 120 FPS
 A 120 FPS build was developed and tested, but it isn't really playable on phones yet: keeping it from overheating took underclocking the device and an active cooling fan, and it still ran hot. Since most phones are passively cooled and can't be underclocked, 120 FPS has been shelved and that work went into the 60 FPS build instead.
 
-## What's New in v2.0.3
+## What's New in v2.0.4
+
+- **Rebindable 360° camera toggle.** `android/.../FoxhollowActivity.java`: the toggle was hardcoded to an R3 double-tap. The CONTROLS tab now has a press-any-button bind (`showKeyCapture`, pref `cam360_key`). Only free buttons are accepted (`keyInUse` refuses A/B/X/Y, L1/R1/L2/R2, Start, the D-Pad, Back and every key in the custom button remap), so it can't take over another control. L3/R3 keep the double tap so the L3+R3 PDA combo still works. `LauncherActivity.java`'s button remap (`promptBind`) refuses keys bound to the camera buttons.
+- **Item C-Menu in 360° camera mode.** A bindable C-Menu Button (pref `cmenu_key`, default L3, fired on release) calls JNI `nativeCMenuButton`. In `native/pad.c` a fresh request (under 400 ms) nudges the C-stick so the menu opens. While the menu is open (`cMenuOpen` / `gCMenuOpenAnim`), the real C-stick is passed through to the menu, and `native/66.c` stops the free camera from turning. `native/0.c` clears the request when the menu opens and closes the menu on a second press. This replaces the old `fhIsCMenuBtnHeld`, which read the R3-toggle setting by mistake and kept scrolling the menu while held.
+- **360° Cam Sensitivity.** New CAMERA tab setting (config slot 39). `fhConfigCam360SensPct()` in `native/foxhollow_config.c` scales the free camera's yaw and pitch speed in `native/66.c` (Default, 0.5x to 3x).
+- **Custom texture packs.** The launcher MODS tab imports a Dolphin pack from a `.zip`. Only `tex1_*.png/.dds` files are extracted, flattened (so no path can escape the folder), into `mods/zz.custom-textures`, which sorts after the HD pack and wins where both replace the same texture. `native/foxhollow_mods.cpp` keeps that group switchable like the HD pack (`fhModsSetCustomTextures`, JNI `nativeSetCustomTextures` in `native/main.c`, launch env `FOXHOLLOW_CUSTOM_TEXTURES`). There are on/off switches in the launcher and the in-game GRAPHICS tab, and a Remove button.
+
+## v2.0.3
 
 - **Sewer gates softlock fixed.** `native/251.c` (pressure plates): a plate rising back up only released its game bit when it overshot its rest height (`>`). At a fixed 60 FPS the 0.125-per-frame rise lands exactly on that height, so the plate stopped there with the bit stuck on. In the sewer between ThornTail Hollow and SnowHorn Wastes this left both portcullis gates "open", and each open gate blocks the top of the other, trapping the player. The release check is now `>=`. Saves with a stuck plate recover on load.
 - **USB-C clip-on controllers (Razer Kishi etc.) work in-game.** `native/window.cpp`: on Android, SDL's HIDAPI joystick driver is turned off (it claimed XInput USB pads but needed a USB permission that never shows in-game, so the pad went dead). Android's own input stack now handles every pad. HIDAPI stays on for the GameCube adapter only.
@@ -85,6 +92,7 @@ A 120 FPS build was developed and tested, but it isn't really playable on phones
 ### Camera
 - **Field of View:** Closest / Closer / Default / +10° / +15° / +20° / +25°. The closer settings zoom the lens, so the camera never fights the game's own camera logic.
 - **Camera Y-Axis / X-Axis:** Normal or Inverted.
+- **360° Cam Sensitivity:** Default, 0.5x, 0.75x, 1.25x, 1.5x, 2x, 2.5x or 3x turn speed for the 360° free camera.
 
 ### Character
 - **Playable Character:** switch between Fox and Krystal at any time, saved across restarts.
@@ -92,7 +100,8 @@ A 120 FPS build was developed and tested, but it isn't really playable on phones
 - **Krystal in Talking Cutscenes:** when playing as Krystal, voiced cutscenes switch to Fox so his voice and face match, then switch straight back. Can be set to Keep Krystal.
 
 ### Controls
-- **R3 360° Cam Toggle:** double-click `R3` to toggle the 360° free camera.
+- **360° Cam Button:** press any free button (L3, R3, Select, paddles) to bind the 360° free camera toggle. Default: double-tap `R3`. Buttons the game or your button remap already use are refused.
+- **C-Menu Button (360°):** in 360° mode, tap it to open the item C-Menu. The C-stick then drives the menu. Tap again or press `B` to close it. Default: `L3`.
 - **Free Cam Recenter:** choose the recenter button.
 - **Staff Aim Y-Axis / Arwing Y-Axis:** Normal or Inverted.
 - **Bottom-Left Radar:** Show or Hidden.

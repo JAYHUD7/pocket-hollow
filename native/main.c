@@ -111,6 +111,10 @@ static void fhQuickSaveService(void) {
   sFhQsResult = req == 1 ? fhQuickSaveWrite(path) : fhQuickLoadRead(path);
 }
 extern void fhModsSetHdTextures(int on);
+extern void fhModsSetCustomTextures(int on);
+JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeSetCustomTextures(JNIEnv* e, jclass c, jint on) {
+  (void)e; (void)c; fhModsSetCustomTextures(on);
+}
 JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeSetHdTextures(JNIEnv* e, jclass c, jint on) {
   (void)e; (void)c; fhModsSetHdTextures(on);
 }

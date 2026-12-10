@@ -1072,10 +1072,11 @@ void CameraModeNormal_update(CameraObject* camera) {
             f32 behindYaw = ((f32)target[0]->anim.rotX * 3.1415927f / 32768.0f) + 3.1415927f;
             f32 diff = atan2f(sinf(behindYaw - sAmWorldYaw), cosf(behindYaw - sAmWorldYaw));
             sAmWorldYaw += diff * 0.22f; sAmFreePitch += (0.18f - sAmFreePitch) * 0.22f;
-        } else if (sAmFreeOn) {
+        } else if (sAmFreeOn && !fhCMenuIsOpenNow()) {
             s8 rcx = fhPadGetRawCX(), rcy = fhPadGetRawCY();
-            if (rcx > 14 || rcx < -14) { f32 sx = (f32)rcx / 72.0f; if (fhConfigInvertCamX()) sx = -sx; sAmWorldYaw += sx * 0.048f * timeDelta; }
-            if (rcy > 14 || rcy < -14) { f32 sy = (f32)rcy / 72.0f; if (!fhConfigInvertCamY()) sy = -sy; sAmFreePitch += sy * 0.036f * timeDelta; if (sAmFreePitch > 0.75f) sAmFreePitch = 0.75f; if (sAmFreePitch < -0.30f) sAmFreePitch = -0.30f; }
+            const f32 camSens = (f32)fhConfigCam360SensPct() / 100.0f;
+            if (rcx > 14 || rcx < -14) { f32 sx = (f32)rcx / 72.0f; if (fhConfigInvertCamX()) sx = -sx; sAmWorldYaw += sx * 0.048f * camSens * timeDelta; }
+            if (rcy > 14 || rcy < -14) { f32 sy = (f32)rcy / 72.0f; if (!fhConfigInvertCamY()) sy = -sy; sAmFreePitch += sy * 0.036f * camSens * timeDelta; if (sAmFreePitch > 0.75f) sAmFreePitch = 0.75f; if (sAmFreePitch < -0.30f) sAmFreePitch = -0.30f; }
         }
         if (sAmFreeOn) {
             f32 horiz = gCameraModeNormalState->maxDistance; if (horiz < 60.0f) horiz = 115.0f;

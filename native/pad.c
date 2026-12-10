@@ -231,6 +231,24 @@ void padGetAnalogInput(int port, s8* x, s8* y) {
     *y = gPadMenuStickYSign[port];
 }
 
+/* 360 Free Cam C-Menu button: Java calls nativeCMenuButton on the bound button's press.
+ * While the request is fresh, padGetCY nudges the C-stick so the C-menu opens; once the
+ * menu is open, the real C-stick goes to the menu (and the free cam stops turning). */
+extern u8 cMenuOpen;
+extern short gCMenuOpenAnim;
+#ifdef __ANDROID__
+#include <time.h>
+static _Atomic long long gFhCMenuReqMs = 0;
+static long long fhNowMs(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000; }
+JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeCMenuButton(JNIEnv* e, jclass c) { (void)e; (void)c; atomic_store(&gFhCMenuReqMs, fhNowMs()); }
+int fhCMenuReqActive(void) { long long t = atomic_load(&gFhCMenuReqMs); return t != 0 && fhNowMs() - t < 400; }
+void fhCMenuReqClear(void) { atomic_store(&gFhCMenuReqMs, 0); }
+#else
+int fhCMenuReqActive(void) { return 0; }
+void fhCMenuReqClear(void) {}
+#endif
+int fhCMenuIsOpenNow(void) { return cMenuOpen != 0 || gCMenuOpenAnim != 0; }
+
 s8 fhPadGetRawCY(void) {
     if (joypadDisabled != 0 || gDvdErrorPauseActive != 0) return 0;
     PADStatus* s = gPadStatuses; return s[gPadStatusBufferIndex * 4].substickY;
@@ -239,25 +257,17 @@ s8 fhPadGetRawCX(void) {
     if (joypadDisabled != 0 || gDvdErrorPauseActive != 0) return 0;
     PADStatus* s = gPadStatuses; return s[gPadStatusBufferIndex * 4].substickX;
 }
-static int fhIsCMenuBtnHeld(void) {
-    int cm = fhConfigCMenuBtn();
-    u32 b = gPadButtonsHeld[0];
-    return (cm == 0 && (b & PAD_BUTTON_DOWN)) || (cm == 1 && (b & PAD_BUTTON_UP)) ||
-           (cm == 2 && (b & PAD_BUTTON_LEFT)) || (cm == 3 && (b & PAD_BUTTON_RIGHT)) ||
-           (cm == 5 && (b & PAD_TRIGGER_Z))   || (cm == 6 && (b & PAD_BUTTON_X)) ||
-           (cm == 7 && (b & PAD_BUTTON_Y));
-}
 s8 padGetCY(int port) {
     if (port > 0 || joypadDisabled != 0 || gDvdErrorPauseActive != 0) return 0;
-    if (fhConfigFreeCamera() != 0 && getCurUiDll() != 4) {
-        if (fhIsCMenuBtnHeld()) return -80;
+    if (fhConfigFreeCamera() != 0 && getCurUiDll() != 4 && !fhCMenuIsOpenNow()) {
+        if (fhCMenuReqActive()) return -80;
         if (padGetLTrigger(0) <= 30 && (getButtonsHeld(0) & PAD_TRIGGER_L) == 0) return 0;
     }
     PADStatus* s = gPadStatuses; return s[gPadStatusBufferIndex * 4 + port].substickY;
 }
 s8 padGetCX(int port) {
     if (port > 0 || joypadDisabled != 0 || gDvdErrorPauseActive != 0) return 0;
-    if (fhConfigFreeCamera() != 0 && getCurUiDll() != 4 && padGetLTrigger(0) <= 30 && (getButtonsHeld(0) & PAD_TRIGGER_L) == 0) return 0;
+    if (fhConfigFreeCamera() != 0 && getCurUiDll() != 4 && !fhCMenuIsOpenNow() && padGetLTrigger(0) <= 30 && (getButtonsHeld(0) & PAD_TRIGGER_L) == 0) return 0;
     PADStatus* s = gPadStatuses; return s[gPadStatusBufferIndex * 4 + port].substickX;
 }
 

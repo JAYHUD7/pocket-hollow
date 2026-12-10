@@ -1017,6 +1017,39 @@ aurora::texture::ReplacementGroup sHdGroup;
 bool sHdRegistered = false;
 std::atomic<int> sHdRequest{-1};
 
+/* The user's own texture pack (imported in the launcher into mods/zz.custom-textures). Sorted last, so it wins over
+   the HD pack where both replace the same texture. Switchable live like the HD pack (FOXHOLLOW_CUSTOM_TEXTURES=0 at
+   launch = installed but not registered). */
+constexpr const char* kCustomModId = "zz.custom-textures";
+fs::path sCustomRoot;
+int32_t sCustomPriority = 0;
+aurora::texture::ReplacementGroup sCustomGroup;
+bool sCustomRegistered = false;
+std::atomic<int> sCustomRequest{-1};
+
+void apply_custom_request() {
+  const int want = sCustomRequest.exchange(-1);
+  if (want < 0 || sCustomRoot.empty()) {
+    return;
+  }
+  if (want == 0 && sCustomRegistered) {
+    aurora::texture::unregister_replacements(sCustomGroup);
+    sCustomGroup = {};
+    sCustomRegistered = false;
+    std::fprintf(stderr, "foxhollow: mods: custom textures off\n");
+  } else if (want == 1 && !sCustomRegistered) {
+    std::error_code error;
+    if (!fs::is_directory(sCustomRoot, error)) {
+      return;
+    }
+    aurora::texture::ReplacementOptions options{};
+    options.priority = sCustomPriority;
+    sCustomGroup = aurora::texture::load_replacement_directory(sCustomRoot, options);
+    sCustomRegistered = true;
+    std::fprintf(stderr, "foxhollow: mods: custom textures on (%zu)\n", sCustomGroup.registrations.size());
+  }
+}
+
 void apply_hd_request() {
   const int want = sHdRequest.exchange(-1);
   if (want < 0 || sHdRoot.empty()) {
@@ -1058,6 +1091,19 @@ size_t register_textures(const ModEntry& mod, int32_t priority) {
     sHdGroup = aurora::texture::load_replacement_directory(texturesRoot, hdOptions);
     sHdRegistered = true;
     return sHdGroup.registrations.size();
+  }
+  if (mod.id == kCustomModId) {
+    sCustomRoot = texturesRoot;
+    sCustomPriority = priority;
+    const char* ct = std::getenv("FOXHOLLOW_CUSTOM_TEXTURES");
+    if (ct != nullptr && ct[0] == '0') {
+      return 0;
+    }
+    aurora::texture::ReplacementOptions customOptions{};
+    customOptions.priority = priority;
+    sCustomGroup = aurora::texture::load_replacement_directory(texturesRoot, customOptions);
+    sCustomRegistered = true;
+    return sCustomGroup.registrations.size();
   }
 
   aurora::texture::ReplacementOptions options{};
@@ -1127,10 +1173,12 @@ extern "C" void fhModsInit(int argc, char** argv, const char* userPath) {
 }
 
 extern "C" void fhModsSetHdTextures(int on) { sHdRequest.store(on ? 1 : 0); }
+extern "C" void fhModsSetCustomTextures(int on) { sCustomRequest.store(on ? 1 : 0); }
 
 extern "C" void fhModsUpdate(void) {
   ++sFrameCount;
   apply_hd_request();
+  apply_custom_request();
   update_session();
   if (sFrameCount % kConfigPollFrames == 0 && load_config()) {
     for (const auto& native : sNativeMods) {

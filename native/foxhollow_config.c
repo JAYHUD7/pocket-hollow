@@ -270,6 +270,8 @@ int fhConfigAmethystChar(void) { fhConfigPollLive(); return sAmCfg[0]; }
 int fhConfigFreeCamera(void) { fhConfigPollLive(); return sAmCfg[1]; }
 int fhConfigCMenuBtn(void) { fhConfigPollLive(); return sAmCfg[2]; }
 int fhConfigFreeCamBtn(void) { fhConfigPollLive(); return sAmCfg[3]; }
+/* 360 cam turn speed in percent (Extra Options > Camera > 360° Cam Sensitivity, slot 39; 0 = Default). */
+int fhConfigCam360SensPct(void) { static const int k[] = {100, 50, 75, 125, 150, 200, 250, 300}; fhConfigPollLive(); int v = sAmCfg[39]; return (v >= 0 && v < 8) ? k[v] : 100; }
 int fhConfigFovBoost(void) { fhConfigPollLive(); return sAmCfg[4]; }
 int fhConfigInvertCamY(void) { fhConfigPollLive(); return sAmCfg[5]; }
 int fhConfigInvertCamX(void) { fhConfigPollLive(); return sAmCfg[6]; }

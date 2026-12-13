@@ -949,7 +949,13 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
         "\n    out.pos = vec4f(clip_base.xy + offset_ndc * clip_base.w, clip_base.zw);";
   }
   std::string vtxClipOut;
-  if (webgpu::g_gxClipEmulationSupported) {
+  const bool clipInFragment = webgpu::g_gxClipEmulationSupported && webgpu::g_gxClipInFragment;
+  if (clipInFragment) {
+    vtxOutAttrs += fmt::format("\n    @location({}) clip_dist: vec2f,", vtxOutIdx++);
+    vtxXfrAttrsPre +=
+        "\n    let gx_clip_z = (out.pos.z - out.pos.w * ubuf.depth_remap.y) / ubuf.depth_remap.x;"
+        "\n    out.clip_dist = vec2f(gx_clip_z, out.pos.w - gx_clip_z);";
+  } else if (webgpu::g_gxClipEmulationSupported) {
     vtxClipOut = "\n    @builtin(clip_distances) clip_dist: array<f32, 2>,";
     vtxXfrAttrsPre +=
         "\n    let gx_clip_z = (out.pos.z - out.pos.w * ubuf.depth_remap.y) / ubuf.depth_remap.x;"
@@ -974,6 +980,9 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
   uniBufAttrs += fmt::format("\n    postex_mtx: array<mat3x4f, {}>,", MaxPnMtx + MaxTexMtx);
   uniBufAttrs += fmt::format("\n    nrm_mtx: array<mat3x4f, {}>,", MaxPnMtx);
   std::string fragmentFnPre;
+  if (clipInFragment) {
+    fragmentFnPre += "\n    if (any(in.clip_dist < vec2f(0.0))) { discard; }";
+  }
   std::string fragmentFn;
 
   static std::array regName{"prev"sv, "tevreg0"sv, "tevreg1"sv, "tevreg2"sv};
@@ -1947,7 +1956,7 @@ fn fs_main(in: FragmentInput) -> {10} {{{6}{5}{11}
   if (dstAlphaMode == DstAlphaMode::DualSource) {
     shaderSource.insert(0, "enable dual_source_blending;\n");
   }
-  if (webgpu::g_gxClipEmulationSupported) {
+  if (webgpu::g_gxClipEmulationSupported && !webgpu::g_gxClipInFragment) {
     shaderSource.insert(0, "enable clip_distances;\n");
   }
   if (EnableDebugPrints) {

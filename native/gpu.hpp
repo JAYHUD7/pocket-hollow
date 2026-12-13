@@ -46,6 +46,8 @@ extern wgpu::Device g_device;
 extern wgpu::Queue g_queue;
 extern wgpu::Surface g_surface;
 extern wgpu::BackendType g_backendType;
+// Keep GX clipping, but discard in the fragment shader instead of writing clip_distances.
+extern bool g_gxClipInFragment;
 extern GraphicsConfig g_graphicsConfig;
 extern TextureWithSampler g_frameBuffer;
 extern TextureWithSampler g_frameBufferResolved;

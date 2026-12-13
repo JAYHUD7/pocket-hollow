@@ -47,6 +47,7 @@ wgpu::Device g_device;
 wgpu::Queue g_queue;
 wgpu::Surface g_surface;
 wgpu::BackendType g_backendType;
+bool g_gxClipInFragment = false;
 GraphicsConfig g_graphicsConfig;
 TextureWithSampler g_frameBuffer;
 TextureWithSampler g_frameBufferResolved;
@@ -1366,6 +1367,10 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
       }
 #endif
     }
+    // Adreno 840's Vulkan driver fails to compile game shaders that write clip_distances,
+    // so that GPU does the same clipping with a discard in the fragment shader.
+    g_gxClipInFragment = g_backendType == wgpu::BackendType::Vulkan &&
+                         std::string_view(g_adapterInfo.device).find("Adreno (TM) 84") != std::string_view::npos;
     if (depthClipControlSupported && clipDistancesSupported) {
       requiredFeatures.push_back(wgpu::FeatureName::DepthClipControl);
       requiredFeatures.push_back(wgpu::FeatureName::ClipDistances);
@@ -1415,15 +1420,18 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
     // Adreno 840 (Snapdragon 8 Elite Gen 5: S26 Ultra, Xiaomi 17 Ultra) garbles all game text and HUD icons
     // when Dawn's bounds checks are off, so keep them on for that GPU only.
     std::vector<const char*> enabled(enableToggles.begin(), enableToggles.end());
+    std::vector<const char*> disabled(disableToggles.begin(), disableToggles.end());
     if (std::string_view(g_adapterInfo.device).find("Adreno (TM) 84") != std::string_view::npos) {
       std::erase_if(enabled, [](const char* t) { return std::strcmp(t, "disable_robustness") == 0; });
+      // On Vulkan the checks must also be in the shader, not left to the driver's robustness2.
+      disabled.push_back("vulkan_use_buffer_robust_access_2");
     }
     wgpu::DawnTogglesDescriptor togglesDescriptor(wgpu::DawnTogglesDescriptor::Init{
         .nextInChain = &cacheDescriptor,
         .enabledToggleCount = enabled.size(),
         .enabledToggles = enabled.data(),
-        .disabledToggleCount = disableToggles.size(),
-        .disabledToggles = disableToggles.data(),
+        .disabledToggleCount = disabled.size(),
+        .disabledToggles = disabled.data(),
     });
 #endif
     wgpu::DeviceDescriptor deviceDescriptor({

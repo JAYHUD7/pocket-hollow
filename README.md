@@ -7,7 +7,12 @@ All in-game options live in the PDA menu: press `L3 + R3` together (or the gear 
 ## About 120 FPS
 A 120 FPS build was developed and tested, but it isn't really playable on phones yet: keeping it from overheating took underclocking the device and an active cooling fan, and it still ran hot. Since most phones are passively cooled and can't be underclocked, 120 FPS has been shelved and that work went into the 60 FPS build instead.
 
-## What's New in v2.0.5
+## What's New in v2.0.6
+
+- **Vulkan works on Adreno 840 (Snapdragon 8 Elite Gen 5), tested on a real Galaxy S26.** Two changes, both for `Adreno (TM) 84x` on Vulkan only. `native/gpu.cpp` and `native/shader.cpp`: the system driver fails to compile any shader that writes `clip_distances`, so GX clipping is done with a `discard` in the fragment shader instead. `native/gpu.cpp`: Dawn's `vulkan_use_buffer_robust_access_2` is turned off so bounds checks stay in the shader, otherwise the v2.0.5 text bug returns on Vulkan.
+- OpenGL ES remains the default on these phones.
+
+## v2.0.5
 
 - **Garbled text on Adreno 840 fixed (Galaxy S26 Ultra and other Snapdragon 8 Elite Gen 5 phones), confirmed on a real S26 Ultra.** `native/gpu.cpp`: Dawn's `disable_robustness` toggle miscompiled the text and HUD vertex reads on this GPU. It's now dropped for `Adreno (TM) 84x` only.
 - The Donate button was removed from the launcher.

@@ -1412,10 +1412,16 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
         // https://github.com/TwilitRealm/dusklight/issues/2563
         "use_spirv_reconvergence_mode",
     };
+    // Adreno 840 (Snapdragon 8 Elite Gen 5: S26 Ultra, Xiaomi 17 Ultra) garbles all game text and HUD icons
+    // when Dawn's bounds checks are off, so keep them on for that GPU only.
+    std::vector<const char*> enabled(enableToggles.begin(), enableToggles.end());
+    if (std::string_view(g_adapterInfo.device).find("Adreno (TM) 84") != std::string_view::npos) {
+      std::erase_if(enabled, [](const char* t) { return std::strcmp(t, "disable_robustness") == 0; });
+    }
     wgpu::DawnTogglesDescriptor togglesDescriptor(wgpu::DawnTogglesDescriptor::Init{
         .nextInChain = &cacheDescriptor,
-        .enabledToggleCount = enableToggles.size(),
-        .enabledToggles = enableToggles.data(),
+        .enabledToggleCount = enabled.size(),
+        .enabledToggles = enabled.data(),
         .disabledToggleCount = disableToggles.size(),
         .disabledToggles = disableToggles.data(),
     });

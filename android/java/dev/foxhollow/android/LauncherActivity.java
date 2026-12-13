@@ -189,19 +189,6 @@ public class LauncherActivity extends Activity {
       prep(bugPill);
       bugPill.setOnFocusChangeListener((v, has) -> bugPill.setBackground(has ? boxBg(0xFF334155, 0xFF1E293B, 99, 1.5f, 0xFFFFFFFF) : boxBg(0xFF1E293B, 0xFF151D2E, 99, 1.0f, 0xFFF59E0B)));
       bugPill.setOnClickListener(v -> openBugReport());
-        TextView donatePill = new TextView(this);
-        donatePill.setText("DONATE");
-        donatePill.setTextColor(0xFF34D399);
-        donatePill.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(9f));
-        donatePill.setTypeface(Typeface.DEFAULT_BOLD);
-        donatePill.setBackground(boxBg(0xFF064E3B, 0xFF042F2E, 99, 1.0f, 0xFF10B981));
-        donatePill.setPadding(spx(8), spx(2), spx(8), spx(2));
-        LinearLayout.LayoutParams lpDon = new LinearLayout.LayoutParams(-2, -2);
-        lpDon.setMargins(spx(6), 0, 0, 0);
-        prep(donatePill);
-        donatePill.setOnFocusChangeListener((v, has) -> donatePill.setBackground(has ? boxBg(0xFF047857, 0xFF065F46, 99, 1.5f, 0xFFFFFFFF) : boxBg(0xFF064E3B, 0xFF042F2E, 99, 1.0f, 0xFF10B981)));
-        donatePill.setOnClickListener(v -> openDonate());
-        topRow.addView(donatePill, lpDon);
       topRow.addView(bugPill, topRow.indexOfChild(topDrvPill) + 1, lpBug);
     }
     progBar = new FrameLayout(this); progBar.setBackground(boxBg(0xFF0A0E17, 0xFF0A0E17, 6, 1f, 0xFF1F2A40));
@@ -826,21 +813,6 @@ public class LauncherActivity extends Activity {
       Toast.makeText(this, LauncherStrings.tr("https://github.com/JAYHUD7/pocket-hollow"), Toast.LENGTH_LONG).show();
     }
   }
-  void openDonate() {
-    String url = "https://cash.app" + "/" + (char)36 + "SavageJay0797";
-    try {
-      Intent appIntent = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url));
-      appIntent.setPackage("com.squareup.cash");
-      startActivity(appIntent);
-    } catch (Throwable ignored) {
-      try {
-        startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)));
-      } catch (Throwable t) {
-        Toast.makeText(this, LauncherStrings.tr("Cash App: \u0024SavageJay0797"), Toast.LENGTH_LONG).show();
-      }
-    }
-  }
-
   void launch() {
     File chkIso = new File(baseDir, "game.iso"); if (!chkIso.exists() || chkIso.length() < 1048576L) { promptIso(); return; }
     savePrefs(); if (playBtn != null) playBtn.setEnabled(false); busy(true, "Unpacking mods..."); setProgPermille(40);

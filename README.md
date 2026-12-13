@@ -1,4 +1,4 @@
-# Pocket-Hollow v2.0.4 — Open Source Files
+# Pocket-Hollow v2.0.5 — Open Source Files
 
 Contains the Android launcher sources (`android/`) and all 86 modified native C/C++/header port files (`native/`), plus the native `CMakeLists.txt`.
 
@@ -7,7 +7,12 @@ All in-game options live in the PDA menu: press `L3 + R3` together (or the gear 
 ## About 120 FPS
 A 120 FPS build was developed and tested, but it isn't really playable on phones yet: keeping it from overheating took underclocking the device and an active cooling fan, and it still ran hot. Since most phones are passively cooled and can't be underclocked, 120 FPS has been shelved and that work went into the 60 FPS build instead.
 
-## What's New in v2.0.4
+## What's New in v2.0.5
+
+- **Garbled text on Adreno 840 fixed (Galaxy S26 Ultra and other Snapdragon 8 Elite Gen 5 phones), confirmed on a real S26 Ultra.** `native/gpu.cpp`: Dawn's `disable_robustness` toggle miscompiled the text and HUD vertex reads on this GPU. It's now dropped for `Adreno (TM) 84x` only.
+- The Donate button was removed from the launcher.
+
+## v2.0.4
 
 - **Rebindable 360° camera toggle.** `android/.../FoxhollowActivity.java`: the toggle was hardcoded to an R3 double-tap. The CONTROLS tab now has a press-any-button bind (`showKeyCapture`, pref `cam360_key`). Only free buttons are accepted (`keyInUse` refuses A/B/X/Y, L1/R1/L2/R2, Start, the D-Pad, Back and every key in the custom button remap), so it can't take over another control. L3/R3 keep the double tap so the L3+R3 PDA combo still works. `LauncherActivity.java`'s button remap (`promptBind`) refuses keys bound to the camera buttons.
 - **Item C-Menu in 360° camera mode.** A bindable C-Menu Button (pref `cmenu_key`, default L3, fired on release) calls JNI `nativeCMenuButton`. In `native/pad.c` a fresh request (under 400 ms) nudges the C-stick so the menu opens. While the menu is open (`cMenuOpen` / `gCMenuOpenAnim`), the real C-stick is passed through to the menu, and `native/66.c` stops the free camera from turning. `native/0.c` clears the request when the menu opens and closes the menu on a second press. This replaces the old `fhIsCMenuBtnHeld`, which read the R3-toggle setting by mistake and kept scrolling the menu while held.

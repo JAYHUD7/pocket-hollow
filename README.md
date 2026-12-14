@@ -1,13 +1,18 @@
-# Pocket-Hollow v2.0.5 — Open Source Files
+# Pocket-Hollow v2.0.7 — Open Source Files
 
-Contains the Android launcher sources (`android/`) and all 86 modified native C/C++/header port files (`native/`), plus the native `CMakeLists.txt`.
+Contains the Android launcher sources (`android/`) and all 89 modified native C/C++/header port files (`native/`), plus the native `CMakeLists.txt`.
 
 All in-game options live in the PDA menu: press `L3 + R3` together (or the gear button), then use `L` / `R` to switch tabs. Move with the D-Pad or stick, press `A` to change a setting and `B` to go back. Settings are saved automatically and most apply instantly.
 
 ## About 120 FPS
 A 120 FPS build was developed and tested, but it isn't really playable on phones yet: keeping it from overheating took underclocking the device and an active cooling fan, and it still ran hot. Since most phones are passively cooled and can't be underclocked, 120 FPS has been shelved and that work went into the 60 FPS build instead.
 
-## What's New in v2.0.6
+## What's New in v2.0.7
+
+- **Better Aiming mod by derNeonLeon (CC0) built in, with all 19 options.** Off by default: turn it on in the launcher MODS tab, then set it up in the new in-game **AIMING** tab (`android/java`). Source and build script are in `native/better_aiming/`, based on v1.2.0 of https://github.com/derNeonLeon/foxhollow-better-aiming with two changes for this port: gyro aiming and the Staff Aim Y-Axis setting add to the mod instead of being overridden, and aim-while-moving reads the real C-stick. `native/better_aiming/build_android.sh` packs it into `android/assets/bundled_better_aiming.zip`.
+- The 13 functions the mod hooks are marked `__attribute__((noinline))` (`native/pad.c`, `player.c`, `68.c`, `82.c`, `0.c`, `49.c`, `ARWArwing.c`, `SB_Cloudrun.c`, `iceblast.c`): thin LTO had inlined some of them, so hooks missed calls.
+
+## v2.0.6
 
 - **Vulkan works on Adreno 840 (Snapdragon 8 Elite Gen 5), tested on a real Galaxy S26.** Two changes, both for `Adreno (TM) 84x` on Vulkan only. `native/gpu.cpp` and `native/shader.cpp`: the system driver fails to compile any shader that writes `clip_distances`, so GX clipping is done with a `discard` in the fragment shader instead. `native/gpu.cpp`: Dawn's `vulkan_use_buffer_robust_access_2` is turned off so bounds checks stay in the shader, otherwise the v2.0.5 text bug returns on Vulkan.
 - OpenGL ES remains the default on these phones.

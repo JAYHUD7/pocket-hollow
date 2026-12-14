@@ -228,7 +228,7 @@ const MinimapColor gMinimapCompassColor = {0x00FF0000};
 const MinimapColor gMinimapBaseColor = {0xFFFF0000};
 
 extern int fhConfigDebugOverlay(void);
-int Minimap_update(void) {
+__attribute__((noinline)) int Minimap_update(void) {
     if (fhConfigDebugOverlay() != 0) return 0;
     u32 mapTileV, mapTileU;
     int mapTextureId;

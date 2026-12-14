@@ -141,7 +141,7 @@ void firstPersonExit(CameraObject* camera) {
     }
     curvesMove(&gCameraModeViewfinderState->transitionCurve);
 }
-void firstPersonDoControls(CameraObject* camera) {
+__attribute__((noinline)) void firstPersonDoControls(CameraObject* camera) {
     s16 pitchDelta;
     s8 stickX;
     s8 stickY;

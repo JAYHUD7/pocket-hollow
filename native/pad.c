@@ -257,7 +257,7 @@ s8 fhPadGetRawCX(void) {
     if (joypadDisabled != 0 || gDvdErrorPauseActive != 0) return 0;
     PADStatus* s = gPadStatuses; return s[gPadStatusBufferIndex * 4].substickX;
 }
-s8 padGetCY(int port) {
+__attribute__((noinline)) s8 padGetCY(int port) {
     if (port > 0 || joypadDisabled != 0 || gDvdErrorPauseActive != 0) return 0;
     if (fhConfigFreeCamera() != 0 && getCurUiDll() != 4 && !fhCMenuIsOpenNow()) {
         if (fhCMenuReqActive()) return -80;
@@ -265,13 +265,13 @@ s8 padGetCY(int port) {
     }
     PADStatus* s = gPadStatuses; return s[gPadStatusBufferIndex * 4 + port].substickY;
 }
-s8 padGetCX(int port) {
+__attribute__((noinline)) s8 padGetCX(int port) {
     if (port > 0 || joypadDisabled != 0 || gDvdErrorPauseActive != 0) return 0;
     if (fhConfigFreeCamera() != 0 && getCurUiDll() != 4 && !fhCMenuIsOpenNow() && padGetLTrigger(0) <= 30 && (getButtonsHeld(0) & PAD_TRIGGER_L) == 0) return 0;
     PADStatus* s = gPadStatuses; return s[gPadStatusBufferIndex * 4 + port].substickX;
 }
 
-s8 padGetStickY(int port) {
+__attribute__((noinline)) s8 padGetStickY(int port) {
     PADStatus* statuses;
 
     if (port > 0) {
@@ -284,7 +284,7 @@ s8 padGetStickY(int port) {
     return statuses[gPadStatusBufferIndex * 4 + port].stickY;
 }
 
-s8 padGetStickX(int port) {
+__attribute__((noinline)) s8 padGetStickX(int port) {
     PADStatus* statuses;
 
     if (port > 0) {

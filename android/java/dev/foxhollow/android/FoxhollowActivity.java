@@ -36,6 +36,55 @@ public class FoxhollowActivity extends BorealisActivity { public static native l
   }
   static double reflStrength(int which, int idx) { idx = Math.max(0, Math.min(REFL_STR_VALS.length - 1, idx)); return idx == 0 ? REFL_STR_DEFAULTS[which] : REFL_STR_VALS[idx]; }
   /** Sets one option in pocket-hollow/mod_config.json (read live by the mod loader every ~0.5 s). */
+  static final String AIM_MOD = "com.derneonleon.better-aiming";
+  static String readText(File f) {
+    try (FileInputStream in = new FileInputStream(f)) { byte[] b = new byte[(int) f.length()]; int o = 0, r; while (o < b.length && (r = in.read(b, o, b.length - o)) > 0) o += r; return new String(b, 0, o, "UTF-8"); } catch (Throwable t) { return ""; }
+  }
+  boolean betterAimLoaded() {
+    if (amUserDir == null || amUserDir.isEmpty()) return false;
+    try { return new org.json.JSONObject(readText(new File(amUserDir, "mods/" + AIM_MOD + "/mod.json"))).optBoolean("enabled", false); } catch (Throwable t) { return false; }
+  }
+  // In-game AIMING tab: one row per option in the Better Aiming mod's mod.json. Values go to mod_config.json,
+  // which the game re-reads while running.
+  void buildAimRows(LinearLayout list, float d) {
+    final File dir = new File(amUserDir); final String[] off = {"Off", "On"};
+    final org.json.JSONObject cur;
+    { org.json.JSONObject c = null; try { c = new org.json.JSONObject(readText(new File(dir, "mod_config.json"))).optJSONObject(AIM_MOD); } catch (Throwable ignored) {} cur = c != null ? c : new org.json.JSONObject(); }
+    pdaSection(list, d, "STAFF");
+    aimPick(list, d, dir, cur, "fireAimMode", "Fire Blaster Aim", new String[]{"original", "free", "centered"}, new String[]{"Original", "Free", "Centered"}, 1);
+    aimPick(list, d, dir, cur, "freezeAimMode", "Freeze Blast Aim", new String[]{"original", "free", "centered"}, new String[]{"Original", "Free", "Centered"}, 0);
+    aimFlag(list, d, dir, cur, "freezeBlastCrosshair", "Freeze Blast Crosshair", false);
+    aimFlag(list, d, dir, cur, "directSpellSwitching", "Direct Spell Switching", true);
+    aimFlag(list, d, dir, cur, "aimWhileMoving", "Aim While Moving (C-Stick)", false);
+    aimFlag(list, d, dir, cur, "blasterHudFix", "Blaster HUD Fix", true);
+    aimNum(list, d, dir, cur, "aimSpeed", "Aim Speed", new double[]{0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5}, 1, "x");
+    aimNum(list, d, dir, cur, "aimVerticalRangeDegrees", "Aim Vertical Range", new double[]{0, 45, 60, 90, 103, 120, 135, 150, 165, 180}, 135, "\u00B0");
+    aimFlag(list, d, dir, cur, "invertAimX", "Invert Aim X", false);
+    aimFlag(list, d, dir, cur, "invertAimY", "Invert Aim Y", true);
+    pdaSection(list, d, "BINOCULARS");
+    aimPick(list, d, dir, cur, "binocularMode", "Binocular Controls", new String[]{"original", "modern"}, new String[]{"Original", "Modern"}, 1);
+    aimNum(list, d, dir, cur, "binocularSpeed", "Binocular Speed", new double[]{0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5}, 1, "x");
+    aimNum(list, d, dir, cur, "binocularInertia", "Binocular Inertia", new double[]{0, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 5, 7.5, 10}, 1, "");
+    aimNum(list, d, dir, cur, "binocularVerticalRangeDegrees", "Binocular Vertical Range", new double[]{0, 30, 60, 90, 120, 150, 180}, 180, "\u00B0");
+    aimFlag(list, d, dir, cur, "invertBinocularX", "Invert Binocular X", false);
+    aimFlag(list, d, dir, cur, "invertBinocularY", "Invert Binocular Y", true);
+    pdaSection(list, d, "FLIGHT");
+    aimNum(list, d, dir, cur, "flightSensitivity", "Flight Sensitivity", new double[]{0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2}, 1, "x");
+    aimFlag(list, d, dir, cur, "invertFlightX", "Invert Flight X", false);
+    aimFlag(list, d, dir, cur, "invertFlightY", "Invert Flight Y", false);
+  }
+  void aimFlag(LinearLayout list, float d, File dir, org.json.JSONObject cur, String key, String label, boolean def) {
+    gfxRow(list, d, label, new String[]{"Off", "On"}, new int[]{cur.optBoolean(key, def) ? 1 : 0}, v -> writeModConfig(dir, AIM_MOD, key, v == 1), false);
+  }
+  void aimPick(LinearLayout list, float d, File dir, org.json.JSONObject cur, String key, String label, String[] ids, String[] names, int def) {
+    int at = def; String have = cur.optString(key, ids[def]); for (int i = 0; i < ids.length; i++) if (ids[i].equals(have)) at = i;
+    gfxRow(list, d, label, names, new int[]{at}, v -> writeModConfig(dir, AIM_MOD, key, ids[v]), false);
+  }
+  void aimNum(LinearLayout list, float d, File dir, org.json.JSONObject cur, String key, String label, double[] vals, double def, String unit) {
+    double have = cur.optDouble(key, def); int at = 0; String[] names = new String[vals.length];
+    for (int i = 0; i < vals.length; i++) { names[i] = (vals[i] == Math.rint(vals[i]) ? String.valueOf((int) vals[i]) : String.valueOf(vals[i])) + unit; if (Math.abs(vals[i] - have) < Math.abs(vals[at] - have)) at = i; }
+    gfxRow(list, d, label, names, new int[]{at}, v -> writeModConfig(dir, AIM_MOD, key, vals[v]), false);
+  }
   static synchronized void writeModConfig(File dir, String mod, String key, Object val) {
     if (dir == null) return;
     try {
@@ -899,7 +948,7 @@ public class FoxhollowActivity extends BorealisActivity { public static native l
   }
   void showAmethystMenu() {
     final float d = getResources().getDisplayMetrics().density;
-    final String[] tabs = amethystMod ? new String[]{"GRAPHICS", "CAMERA", "CHARACTER", "CONTROLS", "CHEATS", "MODS", "TROPHIES", "QUICK SAVE"} : new String[]{"GRAPHICS", "CONTROLS", "QUICK SAVE"}; final int nTabs = tabs.length;
+    final String[] baseTabs = amethystMod ? new String[]{"GRAPHICS", "CAMERA", "CHARACTER", "CONTROLS", "CHEATS", "MODS", "TROPHIES", "QUICK SAVE"} : new String[]{"GRAPHICS", "CONTROLS", "QUICK SAVE"}; final String[] tabs = java.util.Arrays.copyOf(baseTabs, baseTabs.length + (betterAimLoaded() ? 1 : 0)); if (tabs.length > baseTabs.length) tabs[baseTabs.length] = "AIMING"; final int nTabs = tabs.length;
     final int[][] tabIdx = {{}, {4, 5, 6, 36}, {9, 0, 28}, {2, 35, 3, 7, 8, 11}, {12, 32, 13, 25, 34, 15, 16, 17, 26, 30, 31, 33}, {20, 21, 27, 29, 22}, {}, {}};
     final String[] labels = {"Playable Character", "Camera Mode", "360\u00B0 Cam Button", "Free Cam Recenter", "Field of View", "Camera Y-Axis", "Camera X-Axis", "Staff Aim Y-Axis", "Arwing Y-Axis", "Full Cutscene Fur", "Game Audio (M)", "Bottom-Left Radar", "Infinite Health", "Infinite Magic", "Max Scarabs", "Never Feed Tricky", "Speed Boost", "Moon Jump", "Instant Dialogue Text", "Skip Cutscenes (Start)", "Hard Mode (Damage Taken)", "One-Hit Kills", "Unlock All Abilities", "Camera Distance", "Camera Height", "Max Resources", "Climb Speed (Ladders/Walls)", "Enemy Respawn Delay", "Krystal in Talking Cutscenes", "Easier Overhead Hits", "Perfect Fear Test", "Easy Flame Challenge", "Arwing Invincibility", "Easy OFP Electric Floor", "Max Fuel Cells", "C-Menu Button (360\u00B0)", "360\u00B0 Cam Sensitivity"};
     final String[][] choices = {{"Fox", "Krystal"}, {"Classic (C-Menu)", "360 Free Cam"}, {"Off", "On"}, {"L Trigger", "Z Toggle", "D-Pad Up", "D-Pad Down", "R Trigger"}, {"Default  [\u25A0\u25A1\u25A1\u25A1\u25A1]", "+10\u00B0  [\u25A0\u25A0\u25A1\u25A1\u25A1]", "+15\u00B0  [\u25A0\u25A0\u25A0\u25A1\u25A1]", "+20\u00B0  [\u25A0\u25A0\u25A0\u25A0\u25A1]", "+25\u00B0  [\u25A0\u25A0\u25A0\u25A0\u25A0]", "Closest  [\u25C6\u25C6\u25A1\u25A1\u25A1]", "Closer  [\u25C6\u25A1\u25A1\u25A1\u25A1]"}, {"Normal", "Inverted"}, {"Normal", "Inverted"}, {"Normal", "Inverted"}, {"Normal", "Inverted"}, {"Off (Vanilla)", "On (Always Full)"}, {"Unmuted", "Muted"}, {"Show", "Hidden"}, {"Off", "On"}, {"Off", "On"}, {"Off", "On"}, {"Off", "On"}, {"Off", "1.25x", "1.5x", "2x", "2.5x", "3x"}, {"Off", "Hold Z", "Hold D-Pad Up", "Hold Y", "Hold LB"}, {"Off", "On"}, {"Off", "On"}, {"Off", "2x", "3x"}, {"Off", "On"}, {"Off", "On"}, {"Default", "Closer", "Farther", "Farthest"}, {"Default", "Lower", "Higher", "Highest"}, {"Off", "On"}, {"Normal", "2x", "4x"}, {"Normal", "2x Longer", "4x Longer", "Never"}, {"Switch to Fox", "Keep Krystal"}, {"Off", "On"}, {"Off", "On"}, {"Off", "On"}, {"Off", "On"}, {"Off", "On"}, {"Off", "On"}, {"-"}, {"Default", "0.5x", "0.75x", "1.25x", "1.5x", "2x", "2.5x", "3x"}};
@@ -924,6 +973,7 @@ public class FoxhollowActivity extends BorealisActivity { public static native l
       int ct = java.lang.reflect.Array.getInt(curTab, 0);
       for (int t = 0; t < nTabs; t++) { TextView tv = (TextView) java.lang.reflect.Array.get(tabViews, t); boolean act = (t == ct); tv.setTextColor(act ? 0xFF04101C : 0xFF93C5FD); GradientDrawable g = new GradientDrawable(); g.setColor(act ? 0xFF38BDF8 : 0x440B1F36); g.setCornerRadius(3f*d); g.setStroke(Math.max(1, Math.round(d)), act ? 0xFFFACC15 : 0x5538BDF8); tv.setBackground(g); if (act) { final TextView selTab = tv; tabScroll.post(() -> tabScroll.smoothScrollTo(Math.max(0, selTab.getLeft() - (tabScroll.getWidth() - selTab.getWidth()) / 2), 0)); } }
       list.removeAllViews(); list.post(() -> pdaGridify(list, d));
+      if ("AIMING".equals(tabs[ct])) { buildAimRows(list, d); return; }
       if (ct == 0) { buildGfxRows(list, d); return; }
       if (!amethystMod && ct == 1) { buildGyroRows(list, d, true); return; }
       if ((!amethystMod && ct == 2) || (amethystMod && ct == 7)) { buildQuickSaveRows(list, d, closePda[0]); return; }

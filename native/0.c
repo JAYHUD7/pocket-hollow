@@ -8227,7 +8227,7 @@ int GameUI_isAnyItemBeingUsed(void)
 }
 
 /* Top-level per-frame HUD draw dispatcher. */
-void GameUI_hudDraw(int a, int b, int c)
+__attribute__((noinline)) void GameUI_hudDraw(int a, int b, int c)
 {
     void* player = Obj_GetPlayerObject();
     void* arwing = (void*)getArwing();

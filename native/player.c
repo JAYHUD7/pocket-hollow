@@ -4340,7 +4340,7 @@ int playerStateTryCastSpell(GameObject* obj, PlayerState* state, f32 fv) {
     return 0;
 }
 
-int playerStateAimStaff(GameObject* obj, PlayerState* state, f32 fv) {
+__attribute__((noinline)) int playerStateAimStaff(GameObject* obj, PlayerState* state, f32 fv) {
     PlayerState* inner = obj->extra;
     PartfxFlags spawnFlags;
     int r;
@@ -12862,7 +12862,7 @@ void staffAnimate(GameObject* obj, void* state, f32 dt) {
     } while (changed != 0);
 }
 
-void playerProcessQueuedItemCommand(GameObject* obj, PlayerState* state) {
+__attribute__((noinline)) void playerProcessQueuedItemCommand(GameObject* obj, PlayerState* state) {
     u8 noMatch;
     s16 cmd;
     s16 item;

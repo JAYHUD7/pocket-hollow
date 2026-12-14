@@ -137,7 +137,7 @@ static inline f32 arwarwing_readTriggerL(void) {
     return -(f32)(u32)padGetLTrigger(0) / 150.0f;
 }
 
-void arwarwing_readControls(GameObject* obj, ArwingState* state) {
+__attribute__((noinline)) void arwarwing_readControls(GameObject* obj, ArwingState* state) {
     ArwingState* aw = state;
     f32 knockX;
     f32 knockY;

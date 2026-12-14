@@ -207,7 +207,7 @@ public class LauncherActivity extends Activity {
     optRow(gPage, "Anisotropic", 3); optRow(gPage, "Language", 5);
 
     LinearLayout cPage = makeTabPage(pageHost, 2); LinearLayout mPage = makeTabPage(pageHost, 3);
-    if (getPackageName().endsWith(".remaster")) iosSwitchRow(mPage, "Remaster Textures (4K)", 14); else iosSwitchRow(mPage, "HD Texture Pack (4x)", 0); iosSwitchRow(mPage, "Water Reflections", 1); iosSwitchRow(mPage, "Hold-A Auto-Mash", 2); iosSwitchRow(mPage, "Extra Options", 13); if (!getPackageName().endsWith(".remaster")) buildCustomTexRows(mPage); buildControlsTab(cPage);
+    if (getPackageName().endsWith(".remaster")) iosSwitchRow(mPage, "Remaster Textures (4K)", 14); else iosSwitchRow(mPage, "HD Texture Pack (4x)", 0); iosSwitchRow(mPage, "Water Reflections", 1); iosSwitchRow(mPage, "Hold-A Auto-Mash", 2); iosSwitchRow(mPage, "Extra Options", 13); if (!getPackageName().endsWith(".remaster")) buildCustomTexRows(mPage); buildBetterAimRow(mPage); buildControlsTab(cPage);
 
     LinearLayout sPage = makeTabPage(pageHost, 4);
     iosSwitchRow(sPage, "FPS Counter", 3); iosSwitchRow(sPage, "Frame Time (ms)", 6); iosSwitchRow(sPage, "CPU / SoC Temp (\u00B0C)", 4);
@@ -253,6 +253,25 @@ public class LauncherActivity extends Activity {
     });
   }
   void texMsg(String m, int color) { runOnUiThread(() -> { if (texStatus != null) { texStatus.setText(m); texStatus.setTextColor(color); } }); }
+  // Better Aiming mod (derNeonLeon, CC0). Off unless the player turns it on; its options live in the in-game AIMING tab.
+  void buildBetterAimRow(LinearLayout p) {
+    final SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE); final TextView[] val = {null};
+    val[0] = texActionRow(p, "Better Aiming Mod", sp.getBoolean("better_aim_on", false) ? "ON" : "OFF", () -> {
+      boolean on = !sp.getBoolean("better_aim_on", false); sp.edit().putBoolean("better_aim_on", on).apply();
+      val[0].setText(on ? "ON" : "OFF"); val[0].setTextColor(on ? 0xFF4ADE80 : 0xFFFACC15);
+      if (on) Toast.makeText(this, "Options are in game: Extra Options \u25B8 AIMING", Toast.LENGTH_LONG).show(); });
+    val[0].setTextColor(sp.getBoolean("better_aim_on", false) ? 0xFF4ADE80 : 0xFFFACC15);
+  }
+  // The game reads "enabled" from mod.json once at start, so it is written here just before launch.
+  void applyBetterAim(File mods) throws Exception {
+    File dir = new File(mods, FoxhollowActivity.AIM_MOD); boolean on = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("better_aim_on", false);
+    if (!on && !new File(dir, "mod.json").exists()) return;
+    extractAssetZip("bundled_better_aiming.zip", dir, "Better Aiming", 980, 995);
+    File mj = new File(dir, "mod.json"); byte[] b = new byte[(int) mj.length()];
+    try (FileInputStream in = new FileInputStream(mj)) { int o = 0, r; while (o < b.length && (r = in.read(b, o, b.length - o)) > 0) o += r; }
+    org.json.JSONObject j = new org.json.JSONObject(new String(b, "UTF-8")); if (j.has("enabled") && j.getBoolean("enabled") == on) return;
+    j.put("enabled", on); try (java.io.FileOutputStream out = new java.io.FileOutputStream(mj)) { out.write(j.toString(2).getBytes("UTF-8")); }
+  }
   void buildCustomTexRows(LinearLayout p) {
     texUseVal = texActionRow(p, "Custom Texture Pack", "", () -> {
       if (texBusy) return; if (customTexInfo() == null) { pickTexturePack(); return; }
@@ -821,6 +840,7 @@ public class LauncherActivity extends Activity {
         File md = new File(baseDir, "mods"); md.mkdirs();
         boolean fhRm = getPackageName().endsWith(".remaster"); File hd = new File(md, "com.marcelus.hd-textures"); if (!fhRm) extractAssetZip("bundled_hd_textures.zip", hd, "HD Textures", 50, 820);  // kept installed so the in-game menu can switch it
         File rf = new File(md, "dev.foxhollow.reflections"); extractAssetZip("bundled_reflections.zip", rf, "Reflections", 820, 980);
+        applyBetterAim(md);
         FoxhollowActivity.writeModConfig(baseDir, FoxhollowActivity.REFL_MOD, "enabled", Array.getBoolean(togState, 1));
         { SharedPreferences rp = getSharedPreferences(PREFS, MODE_PRIVATE); for (int w = 0; w < 3; w++) FoxhollowActivity.writeModConfig(baseDir, FoxhollowActivity.REFL_MOD, FoxhollowActivity.REFL_STR_KEYS[w], FoxhollowActivity.reflStrength(w, rp.getInt(FoxhollowActivity.REFL_STR_PREFS[w], 0))); }
         FoxhollowActivity.writeModConfig(baseDir, FoxhollowActivity.REFL_MOD, "quality", FoxhollowActivity.REFL_Q_IDS[Math.max(0, Math.min(2, getSharedPreferences("foxhollow_pocket_prefs_v11", MODE_PRIVATE).getInt("refl_q", 2)))]);

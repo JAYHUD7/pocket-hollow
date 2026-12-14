@@ -1053,3 +1053,183 @@ CameraViewportTransform gCameraViewportTransforms[20] = {
     {0, 0, 511, 0, 0, 0, 511, 0}, {0, 0, 511, 0, 0, 0, 511, 0}, {0, 0, 511, 0, 0, 0, 511, 0},
     {0, 0, 511, 0, 0, 0, 511, 0}, {0, 0, 511, 0, 0, 0, 511, 0},
 };
+
+/* ------------------------------------------------------------------------------------------------------------------
+ * Photo mode (Pocket-Hollow). The game is held with its own time stop, the HUD is not drawn, the pad is blanked for
+ * the game, and the view is moved freely from here. The Android side owns the UI, the buttons and saving the picture.
+ * ---------------------------------------------------------------------------------------------------------------- */
+#include <stdatomic.h>
+
+extern u8 timeStop;
+extern s8 hudHiddenFrameCount;
+extern f32 timeDelta;
+extern void Sfx_SetObjectSoundsPaused(int paused);
+void aurora_fh_set_photo_filter(int id);
+
+#define FH_PHOTO_RANGE 700.0f /* how far the camera may leave where it started: the map beyond is not loaded */
+
+static _Atomic int sPhotoWant;
+static _Atomic int sPhotoReset;
+static _Atomic int sPhotoDragX, sPhotoDragY; /* touch look, 1/1000 of a full stick-frame */
+static _Atomic int sPhotoNudge[3];           /* touch slide: strafe, forward, up in 1/100 world units */
+static volatile f32 sPhotoIn[7];             /* strafe, forward, up, look x, look y, zoom, tilt: each -1..1 */
+static int sPhotoOn;
+static struct {
+    f32 x, y, z, yaw, pitch, roll, fov;
+} sPhoto, sPhotoStart;
+static f32 sPhotoSavedFov;
+
+int fhPhotoActive(void) {
+    return sPhotoOn;
+}
+
+static void fhPhotoWrite(Camera* view) {
+    view->x = sPhoto.x;
+    view->y = sPhoto.y;
+    view->z = sPhoto.z;
+    view->yaw = (s16)(int)sPhoto.yaw;
+    view->pitch = (s16)(int)sPhoto.pitch;
+    view->roll = (s16)(int)sPhoto.roll;
+    Camera_SetFovY(sPhoto.fov);
+}
+
+/* Once a frame, before the world is drawn. Returns 1 while photo mode holds the game. */
+int fhPhotoFrame(void) {
+    Camera* view = Camera_GetCurrent();
+    int want = atomic_load(&sPhotoWant);
+    f32 step, right[3], fwd[3], dx, dy, dz, dist;
+    f32 in[7];
+    int i;
+
+    if (!sPhotoOn) {
+        if (!want) return 0;
+        /* Only from normal play: not in a cutscene, a menu, a save prompt or anything else already holding time. */
+        if (view == NULL || timeStop != 0 || hudHiddenFrameCount != 0 || pauseMenuGetState() != 0) return 0;
+        sPhoto.x = view->x;
+        sPhoto.y = view->y;
+        sPhoto.z = view->z;
+        sPhoto.yaw = (f32)view->yaw;
+        sPhoto.pitch = (f32)view->pitch;
+        sPhoto.roll = (f32)view->roll;
+        sPhoto.fov = sPhotoSavedFov = Camera_GetFovY();
+        sPhotoStart = sPhoto;
+        atomic_store(&sPhotoDragX, 0);
+        atomic_store(&sPhotoDragY, 0);
+        atomic_store(&sPhotoReset, 0);
+        atomic_store(&sPhotoNudge[0], 0);
+        atomic_store(&sPhotoNudge[1], 0);
+        atomic_store(&sPhotoNudge[2], 0);
+        Sfx_SetObjectSoundsPaused(1);
+        sPhotoOn = 1;
+    } else if (!want) {
+        sPhoto = sPhotoStart;
+        sPhoto.fov = sPhotoSavedFov;
+        fhPhotoWrite(view);
+        Camera_UpdateViewMatrices();
+        aurora_fh_set_photo_filter(0);
+        Sfx_SetObjectSoundsPaused(0);
+        sPhotoOn = 0;
+        return 0;
+    }
+
+    if (atomic_exchange(&sPhotoReset, 0)) sPhoto = sPhotoStart;
+    for (i = 0; i < 7; i++) {
+        f32 v = sPhotoIn[i];
+        in[i] = (v != v) ? 0.0f : (v < -1.0f ? -1.0f : (v > 1.0f ? 1.0f : v));
+    }
+    step = timeDelta;
+    if (!(step > 0.25f)) step = 0.25f;
+    if (step > 3.0f) step = 3.0f;
+
+    /* The view matrix rows are the camera's own axes in world space; it looks down its -Z. */
+    right[0] = gCameraViewMatrix[0]; right[1] = gCameraViewMatrix[1]; right[2] = gCameraViewMatrix[2];
+    fwd[0] = -gCameraViewMatrix[8]; fwd[1] = -gCameraViewMatrix[9]; fwd[2] = -gCameraViewMatrix[10];
+    {
+        /* Narrow lenses move and turn slower so a zoomed-in shot can still be framed. */
+        f32 lens = sPhoto.fov / 60.0f;
+        f32 move = 2.6f * step * (lens < 0.35f ? 0.35f : lens);
+        f32 turn = 420.0f * step * (lens < 0.3f ? 0.3f : (lens > 1.0f ? 1.0f : lens));
+        f32 ns = (f32)atomic_exchange(&sPhotoNudge[0], 0) * 0.01f + in[0] * move;
+        f32 nf = (f32)atomic_exchange(&sPhotoNudge[1], 0) * 0.01f + in[1] * move;
+        f32 nu = (f32)atomic_exchange(&sPhotoNudge[2], 0) * 0.01f + in[2] * move;
+        sPhoto.x += right[0] * ns + fwd[0] * nf;
+        sPhoto.y += right[1] * ns + fwd[1] * nf + nu;
+        sPhoto.z += right[2] * ns + fwd[2] * nf;
+        sPhoto.yaw += in[3] * turn + (f32)atomic_exchange(&sPhotoDragX, 0) * 0.001f * 420.0f;
+        sPhoto.pitch -= in[4] * turn * 0.8f + (f32)atomic_exchange(&sPhotoDragY, 0) * 0.001f * 420.0f; /* the game's pitch grows downward */
+        sPhoto.roll += in[6] * 150.0f * step;
+        sPhoto.fov += in[5] * 0.38f * step * (lens < 0.4f ? 0.4f : lens);
+    }
+    dx = sPhoto.x - sPhotoStart.x;
+    dy = sPhoto.y - sPhotoStart.y;
+    dz = sPhoto.z - sPhotoStart.z;
+    dist = sqrtf(dx * dx + dy * dy + dz * dz);
+    if (dist > FH_PHOTO_RANGE) {
+        f32 k = FH_PHOTO_RANGE / dist;
+        sPhoto.x = sPhotoStart.x + dx * k;
+        sPhoto.y = sPhotoStart.y + dy * k;
+        sPhoto.z = sPhotoStart.z + dz * k;
+    }
+    while (sPhoto.yaw > 32767.0f) sPhoto.yaw -= 65536.0f;
+    while (sPhoto.yaw < -32768.0f) sPhoto.yaw += 65536.0f;
+    if (sPhoto.pitch > 15400.0f) sPhoto.pitch = 15400.0f; /* about 85 degrees */
+    if (sPhoto.pitch < -15400.0f) sPhoto.pitch = -15400.0f;
+    if (sPhoto.roll > 8192.0f) sPhoto.roll = 8192.0f; /* 45 degrees */
+    if (sPhoto.roll < -8192.0f) sPhoto.roll = -8192.0f;
+    if (sPhoto.fov < 12.0f) sPhoto.fov = 12.0f;
+    if (sPhoto.fov > 100.0f) sPhoto.fov = 100.0f;
+    fhPhotoWrite(view);
+    return 1;
+}
+
+#ifdef __ANDROID__
+#include <jni.h>
+#define FH_PHOTO_JNI(ret, name) JNIEXPORT ret JNICALL Java_dev_foxhollow_android_PhotoMode_##name
+
+FH_PHOTO_JNI(void, nativeSet)(JNIEnv* e, jclass c, jint on) {
+    (void)e; (void)c;
+    if (on) {
+        int i;
+        for (i = 0; i < 7; i++) sPhotoIn[i] = 0.0f;
+    }
+    atomic_store(&sPhotoWant, on != 0);
+}
+
+FH_PHOTO_JNI(jint, nativeState)(JNIEnv* e, jclass c) {
+    (void)e; (void)c;
+    return sPhotoOn;
+}
+
+FH_PHOTO_JNI(void, nativeInput)(JNIEnv* e, jclass c, jint which, jfloat v) {
+    (void)e; (void)c;
+    if (which >= 0 && which < 7) sPhotoIn[which] = v;
+}
+
+FH_PHOTO_JNI(void, nativeDrag)(JNIEnv* e, jclass c, jfloat dx, jfloat dy) {
+    (void)e; (void)c;
+    atomic_fetch_add(&sPhotoDragX, (int)(dx * 1000.0f));
+    atomic_fetch_add(&sPhotoDragY, (int)(dy * 1000.0f));
+}
+
+FH_PHOTO_JNI(void, nativeNudge)(JNIEnv* e, jclass c, jfloat strafe, jfloat forward, jfloat up) {
+    (void)e; (void)c;
+    atomic_fetch_add(&sPhotoNudge[0], (int)(strafe * 100.0f));
+    atomic_fetch_add(&sPhotoNudge[1], (int)(forward * 100.0f));
+    atomic_fetch_add(&sPhotoNudge[2], (int)(up * 100.0f));
+}
+
+FH_PHOTO_JNI(void, nativeReset)(JNIEnv* e, jclass c) {
+    (void)e; (void)c;
+    atomic_store(&sPhotoReset, 1);
+}
+
+FH_PHOTO_JNI(void, nativeFilter)(JNIEnv* e, jclass c, jint id) {
+    (void)e; (void)c;
+    aurora_fh_set_photo_filter(id);
+}
+
+FH_PHOTO_JNI(jfloat, nativeFov)(JNIEnv* e, jclass c) {
+    (void)e; (void)c;
+    return sPhoto.fov;
+}
+#endif

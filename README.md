@@ -1,4 +1,4 @@
-# Pocket-Hollow v2.0.7 — Open Source Files
+# Pocket-Hollow v2.0.8 — Open Source Files
 
 Contains the Android launcher sources (`android/`) and all 89 modified native C/C++/header port files (`native/`), plus the native `CMakeLists.txt`.
 
@@ -7,7 +7,14 @@ All in-game options live in the PDA menu: press `L3 + R3` together (or the gear 
 ## About 120 FPS
 A 120 FPS build was developed and tested, but it isn't really playable on phones yet: keeping it from overheating took underclocking the device and an active cooling fan, and it still ran hot. Since most phones are passively cooled and can't be underclocked, 120 FPS has been shelved and that work went into the 60 FPS build instead.
 
-## What's New in v2.0.7
+## What's New in v2.0.8
+
+- **Photo Mode.** Opened from the PDA menu (Y, or the PHOTO MODE button). `native/camera.c` (`fhPhotoFrame`, at the end of the file) holds the game with its own time stop, moves the view freely within 700 units of where it started and restores it on exit; it only starts from normal play (no time stop, cutscene or pause menu active). `native/gameloop_main.c` calls it first thing in `gameUpdate`, passes `0xff` to `Obj_UpdateAllObjects` while it is on and skips the HUD, minimap and game-text draws. `native/pad.c` hands the game an idle controller while it is on.
+- **Photo looks** are a `fh_photo()` function in the present shader (`native/gpu.cpp`), picked by `uniforms.pad.y` and set through `aurora_fh_set_photo_filter`. With no look chosen it costs one compare.
+- `android/java/.../PhotoMode.java` is the screen, the controller and touch input, and the saving: `PixelCopy` of the game's own SurfaceView (so no controls or overlays are in the picture), written as PNG to `Pictures/Pocket-Hollow` through MediaStore. `FoxhollowActivity.java` routes input to it first and adds the menu button.
+- The launcher's Better Aiming Mod row moved up with the other mod switches and uses the same switch (`LauncherActivity.java`).
+
+## v2.0.7
 
 - **Better Aiming mod by derNeonLeon (CC0) built in, with all 19 options.** Off by default: turn it on in the launcher MODS tab, then set it up in the new in-game **AIMING** tab (`android/java`). Source and build script are in `native/better_aiming/`, based on v1.2.0 of https://github.com/derNeonLeon/foxhollow-better-aiming with two changes for this port: gyro aiming and the Staff Aim Y-Axis setting add to the mod instead of being overridden, and aim-while-moving reads the real C-stick. `native/better_aiming/build_android.sh` packs it into `android/assets/bundled_better_aiming.zip`.
 - The 13 functions the mod hooks are marked `__attribute__((noinline))` (`native/pad.c`, `player.c`, `68.c`, `82.c`, `0.c`, `49.c`, `ARWArwing.c`, `SB_Cloudrun.c`, `iceblast.c`): thin LTO had inlined some of them, so hooks missed calls.

@@ -623,8 +623,12 @@ static void doQueuedLoads(void)
     }
 }
 
+extern int fhPhotoFrame(void);
+
 static void gameUpdate(void)
 {
+    /* Photo mode: the world is held with the game's own time stop and drawn from a free camera, without the HUD. */
+    const int photo = fhPhotoFrame();
     Obj_GetPlayerObject();
     gGameLoopMusicRequestCount = 0;
     mainLoopDoGameText();
@@ -635,8 +639,8 @@ static void gameUpdate(void)
     uiDll_runFrameStartAndLoadNext();
     camcontrol_setAButtonIconForTarget();
     getButtonsJustPressed(0);
-    Obj_UpdateAllObjects(timeStop);
-    if (hudHiddenFrameCount == 0)
+    Obj_UpdateAllObjects(photo ? 0xff : timeStop);
+    if (hudHiddenFrameCount == 0 && !photo)
     {
         GameObject* player;
         int idx;
@@ -663,10 +667,17 @@ static void gameUpdate(void)
             }
         }
     }
-    waterFxUpdate(timeDelta);
+    if (!photo)
+    {
+        waterFxUpdate(timeDelta);
+    }
     uiDll_runFrameEndAndLoadNext();
     trackIntersect();
     mapUpdateCameraPosByTransformSpace();
+    if (photo)
+    {
+        Camera_UpdateViewMatrices();
+    }
     doPendingMapLoads();
     Obj_ApplyPendingParentLinks();
     (*gCheckpointInterface)->onGameLoop();
@@ -693,17 +704,20 @@ static void gameUpdate(void)
                                            -(vm[8] * lx + vm[9] * ly + vm[10] * lz), sunObj != NULL);
             }
         }
-        gScreensInterface->vtable->run(0);
-        if (gGameLoopButtonObjectCount == 0)
+        if (!photo)
         {
-            curUiDllDraw(0, 0, 0, 0);
+            gScreensInterface->vtable->run(0);
+            if (gGameLoopButtonObjectCount == 0)
+            {
+                curUiDllDraw(0, 0, 0, 0);
+            }
+            gMinimapInterface->vtable->update();
+            if (gGameLoopButtonObjectCount == 0)
+            {
+                dvdCheckError();
+            }
+            gameTextRun();
         }
-        gMinimapInterface->vtable->update();
-        if (gGameLoopButtonObjectCount == 0)
-        {
-            dvdCheckError();
-        }
-        gameTextRun();
     }
     else
     {

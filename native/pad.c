@@ -449,6 +449,16 @@ void padUpdate(void) {
 #ifdef __ANDROID__
     fhTouchMerge(readPad);
 #endif
+    {
+        /* Photo mode drives its own camera from the Android side; the game itself must see an idle controller. */
+        extern int fhPhotoActive(void);
+        if (fhPhotoActive()) {
+            readPad->button = 0;
+            readPad->stickX = readPad->stickY = 0;
+            readPad->substickX = readPad->substickY = 0;
+            readPad->triggerLeft = readPad->triggerRight = 0;
+        }
+    }
     PADClamp(readPad);
     fhInputTraceRecord(readPad);
     if (rumbleEnabled != 0) {

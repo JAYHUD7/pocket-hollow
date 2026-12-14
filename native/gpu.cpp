@@ -67,6 +67,7 @@ static wgpu::RenderPipeline g_ResampleRcasPipeline;
 static TextureWithSampler g_fsrEasuBuffer;
 // FSR on/off: starts from FOXHOLLOW_UPSCALER, can be flipped live from the in-game menu.
 static std::atomic<int> g_fhFsr{-1};
+static std::atomic<int> g_fhPhotoFilter{0};
 static bool fh_fsr_enabled() noexcept {
   int v = g_fhFsr.load(std::memory_order_relaxed);
   if (v < 0) {
@@ -385,6 +386,66 @@ fn sgsr_w(dx: f32, dy: f32, c: f32, stdv: f32) -> vec2<f32> {
     return vec2<f32>(w, w * c);
 }
 
+// Photo mode looks (uniforms.pad.y = which one; 0 = none, the normal case, costs one compare).
+fn fh_photo(c_in: vec3<f32>, frag: vec2<f32>) -> vec3<f32> {
+    let id = i32(uniforms.pad.y + 0.5);
+    if (id == 0) {
+        return c_in;
+    }
+    var c = c_in;
+    let l = dot(c, vec3<f32>(0.299, 0.587, 0.114));
+    var vig = 0.0;
+    switch id {
+        case 1 {  // Vivid
+            c = mix(vec3<f32>(l), c, 1.38);
+            c = (c - 0.5) * 1.08 + 0.5;
+        }
+        case 2 {  // Warm
+            c = mix(vec3<f32>(l), c, 1.1) * vec3<f32>(1.09, 1.0, 0.86);
+            vig = 0.18;
+        }
+        case 3 {  // Cool
+            c = mix(vec3<f32>(l), c, 1.05) * vec3<f32>(0.88, 1.0, 1.13);
+            vig = 0.18;
+        }
+        case 4 {  // Noir
+            c = vec3<f32>((l - 0.5) * 1.25 + 0.5);
+            vig = 0.42;
+        }
+        case 5 {  // Sepia
+            c = mix(c, l * vec3<f32>(1.10, 0.92, 0.70), 0.88);
+            vig = 0.34;
+        }
+        case 6 {  // Faded film
+            c = mix(vec3<f32>(l), c, 0.72) * vec3<f32>(1.03, 1.0, 0.94);
+            c = c * 0.86 + vec3<f32>(0.075, 0.07, 0.085);
+            vig = 0.26;
+        }
+        case 7 {  // Dramatic
+            c = mix(vec3<f32>(l), c, 0.85);
+            c = (c - 0.5) * 1.34 + 0.5;
+            vig = 0.5;
+        }
+        case 8 {  // Pastel
+            c = mix(vec3<f32>(l), c, 0.68) * 0.9 + vec3<f32>(0.11);
+        }
+        case 9 {  // Handheld: four shades of green
+            let q = floor(clamp((l - 0.5) * 1.15 + 0.5, 0.0, 0.999) * 4.0);
+            if (q < 0.5) { c = vec3<f32>(0.06, 0.22, 0.06); }
+            else if (q < 1.5) { c = vec3<f32>(0.19, 0.38, 0.19); }
+            else if (q < 2.5) { c = vec3<f32>(0.55, 0.67, 0.06); }
+            else { c = vec3<f32>(0.61, 0.74, 0.06); }
+        }
+        default {}
+    }
+    if (vig > 0.0) {
+        let uv = (frag - uniforms.origin) / vec2<f32>(uniforms.frame_width, uniforms.frame_height);
+        let d = distance(uv, vec2<f32>(0.5, 0.5)) * 1.41421;
+        c *= 1.0 - vig * smoothstep(0.45, 1.0, d);
+    }
+    return clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
 @fragment
 fn fs_sgsr(in: VertexOutput) -> @location(0) vec4<f32> {
     let texel = uniforms.con0.xy;
@@ -402,10 +463,10 @@ fn fs_sgsr(in: VertexOutput) -> @location(0) vec4<f32> {
         // Lite: push the bilinear result away from the 2x2 mean (unsharp), never past the 2x2 min/max: no halos.
         let m = (q.x + q.y + q.z + q.w) * 0.25;
         let dl = clamp((rgb.g - m) * 0.9, qmin - rgb.g, qmax - rgb.g);
-        return vec4<f32>(clamp(rgb + vec3<f32>(dl), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+        return vec4<f32>(fh_photo(clamp(rgb + vec3<f32>(dl), vec3<f32>(0.0), vec3<f32>(1.0)), in.position.xy), 1.0);
     }
     if (qmax - qmin <= 8.0 / 255.0) {
-        return vec4<f32>(rgb, 1.0);  // flat area: bilinear is already right
+        return vec4<f32>(fh_photo(rgb, in.position.xy), 1.0);  // flat area: bilinear is already right
     }
     let L = textureGather(1, t, s, (ip + vec2<f32>(0.0, 1.0)) * texel);  // x=(-1,1) w=(-1,0)
     let R = textureGather(1, t, s, (ip + vec2<f32>(2.0, 1.0)) * texel);  // y=(2,1)  z=(2,0)
@@ -432,12 +493,12 @@ fn fs_sgsr(in: VertexOutput) -> @location(0) vec4<f32> {
     a += sgsr_w(0.0 - f.x, 2.0 - f.y, d0, stdv);
     a += sgsr_w(1.0 - f.x, 2.0 - f.y, d1, stdv);
     if (abs(a.x) < 1e-5) {
-        return vec4<f32>(rgb, 1.0);
+        return vec4<f32>(fh_photo(rgb, in.position.xy), 1.0);
     }
     let finalY = clamp(uniforms.rcas_sharpness * (a.y / a.x), qmin - mean, qmax - mean);
     let delta = clamp(finalY - (rgb.g - mean), -23.0 / 255.0, 23.0 / 255.0);
     rgb = clamp(rgb + vec3<f32>(delta), vec3<f32>(0.0), vec3<f32>(1.0));
-    return vec4<f32>(rgb, 1.0);
+    return vec4<f32>(fh_photo(rgb, in.position.xy), 1.0);
 }
 // END SGSR REGION
 
@@ -447,7 +508,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     if (uniforms.sampler_mode == 1u) {
         color = sample_area(in.position - vec4<f32>(uniforms.origin, 0.0, 0.0));
     }
-    return vec4(color.rgb, 1.0);
+    return vec4(fh_photo(color.rgb, in.position.xy), 1.0);
 }
 )"sv;
 
@@ -960,6 +1021,7 @@ bool resample_present_into(const wgpu::RenderPassEncoder& pass, const Viewport& 
       .frameHeight = static_cast<float>(height),
   };
   uniform.pad[0] = static_cast<float>(g_fhFsr.load(std::memory_order_relaxed));
+  uniform.pad[1] = static_cast<float>(g_fhPhotoFilter.load(std::memory_order_relaxed));
   uniform.origin[0] = std::floor(viewport.left);
   uniform.origin[1] = std::floor(viewport.top);
   if (useSgsr) {
@@ -1634,4 +1696,5 @@ void aurora_enable_vsync(const bool enabled) {
 }
 
 // 0 = off, 1 = SGSR (edge-adaptive), 2 = lite (1 bilinear + 1 gather, clamped local-contrast sharpen)
+extern "C" void aurora_fh_set_photo_filter(int id) { aurora::webgpu::g_fhPhotoFilter.store(id < 0 || id > 9 ? 0 : id, std::memory_order_relaxed); }
 extern "C" void aurora_fh_set_fsr(int on) { aurora::webgpu::g_fhFsr.store(on < 0 ? 0 : (on > 2 ? 2 : on), std::memory_order_relaxed); }

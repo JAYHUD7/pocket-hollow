@@ -207,7 +207,7 @@ public class LauncherActivity extends Activity {
     optRow(gPage, "Anisotropic", 3); optRow(gPage, "Language", 5);
 
     LinearLayout cPage = makeTabPage(pageHost, 2); LinearLayout mPage = makeTabPage(pageHost, 3);
-    if (getPackageName().endsWith(".remaster")) iosSwitchRow(mPage, "Remaster Textures (4K)", 14); else iosSwitchRow(mPage, "HD Texture Pack (4x)", 0); iosSwitchRow(mPage, "Water Reflections", 1); iosSwitchRow(mPage, "Hold-A Auto-Mash", 2); iosSwitchRow(mPage, "Extra Options", 13); if (!getPackageName().endsWith(".remaster")) buildCustomTexRows(mPage); buildBetterAimRow(mPage); buildControlsTab(cPage);
+    if (getPackageName().endsWith(".remaster")) iosSwitchRow(mPage, "Remaster Textures (4K)", 14); else iosSwitchRow(mPage, "HD Texture Pack (4x)", 0); iosSwitchRow(mPage, "Water Reflections", 1); iosSwitchRow(mPage, "Hold-A Auto-Mash", 2); iosSwitchRow(mPage, "Extra Options", 13); buildBetterAimRow(mPage); if (!getPackageName().endsWith(".remaster")) buildCustomTexRows(mPage); buildControlsTab(cPage);
 
     LinearLayout sPage = makeTabPage(pageHost, 4);
     iosSwitchRow(sPage, "FPS Counter", 3); iosSwitchRow(sPage, "Frame Time (ms)", 6); iosSwitchRow(sPage, "CPU / SoC Temp (\u00B0C)", 4);
@@ -255,12 +255,20 @@ public class LauncherActivity extends Activity {
   void texMsg(String m, int color) { runOnUiThread(() -> { if (texStatus != null) { texStatus.setText(m); texStatus.setTextColor(color); } }); }
   // Better Aiming mod (derNeonLeon, CC0). Off unless the player turns it on; its options live in the in-game AIMING tab.
   void buildBetterAimRow(LinearLayout p) {
-    final SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE); final TextView[] val = {null};
-    val[0] = texActionRow(p, "Better Aiming Mod", sp.getBoolean("better_aim_on", false) ? "ON" : "OFF", () -> {
-      boolean on = !sp.getBoolean("better_aim_on", false); sp.edit().putBoolean("better_aim_on", on).apply();
-      val[0].setText(on ? "ON" : "OFF"); val[0].setTextColor(on ? 0xFF4ADE80 : 0xFFFACC15);
+    final SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+    LinearLayout r = new LinearLayout(this); r.setOrientation(LinearLayout.HORIZONTAL); r.setGravity(Gravity.CENTER_VERTICAL); prep(r);
+    r.setBackground(focusBg(0xFF121826, 0xFF0E131F, 10, 0xFF1F2A40, 0xFFF59E0B)); r.setPadding(spx(12), spx(7), spx(12), spx(7));
+    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.setMargins(0, 0, 0, spx(5));
+    TextView tk = new TextView(this); tk.setText("Better Aiming Mod"); tk.setTextColor(0xFFF1F5F9); tk.setTextSize(TypedValue.COMPLEX_UNIT_PX, spx(11.5f)); tk.setTypeface(Typeface.DEFAULT_BOLD); tk.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
+    final FrameLayout track = new FrameLayout(this); track.setLayoutParams(new LinearLayout.LayoutParams(spx(42), spx(24))); track.setPadding(spx(3), spx(3), spx(3), spx(3));
+    final View thumb = new View(this); thumb.setLayoutParams(new LinearLayout.LayoutParams(spx(18), spx(18))); thumb.setBackground(boxBg(0xFFFFFFFF, 0xFFE2E8F0, 9, 0f, 0)); track.addView(thumb);
+    final Runnable show = () -> { boolean on = sp.getBoolean("better_aim_on", false);
+      track.setBackground(on ? boxBg(0xFF10B981, 0xFF059669, 13, 1f, 0xFF34D399) : boxBg(0xFF1E293B, 0xFF162033, 13, 1f, 0xFF334155)); thumb.animate().translationX(on ? spx(18) : 0f).setDuration(140).start(); };
+    track.setBackground(sp.getBoolean("better_aim_on", false) ? boxBg(0xFF10B981, 0xFF059669, 13, 1f, 0xFF34D399) : boxBg(0xFF1E293B, 0xFF162033, 13, 1f, 0xFF334155)); thumb.setTranslationX(sp.getBoolean("better_aim_on", false) ? spx(18) : 0f);
+    r.setOnClickListener(w -> {
+      boolean on = !sp.getBoolean("better_aim_on", false); sp.edit().putBoolean("better_aim_on", on).apply(); show.run();
       if (on) Toast.makeText(this, "Options are in game: Extra Options \u25B8 AIMING", Toast.LENGTH_LONG).show(); });
-    val[0].setTextColor(sp.getBoolean("better_aim_on", false) ? 0xFF4ADE80 : 0xFFFACC15);
+    r.addView(tk); r.addView(track); p.addView(r, lp);
   }
   // The game reads "enabled" from mod.json once at start, so it is written here just before launch.
   void applyBetterAim(File mods) throws Exception {

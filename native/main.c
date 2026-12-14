@@ -65,6 +65,21 @@ JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeSetUps
   (void)e; (void)c;
   aurora_fh_set_fsr(on);
 }
+void aurora_fh_set_game_filter(int id);
+void aurora_fh_set_filter_strength(int pct);
+void aurora_fh_set_filter2(int id, int pct);
+JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeSetFilter2(JNIEnv* e, jclass c, jint id, jint pct) {
+  (void)e; (void)c;
+  aurora_fh_set_filter2(id, pct);
+}
+JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeSetFilterStrength(JNIEnv* e, jclass c, jint pct) {
+  (void)e; (void)c;
+  aurora_fh_set_filter_strength(pct);
+}
+JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeSetScreenFilter(JNIEnv* e, jclass c, jint id) {
+  (void)e; (void)c;
+  aurora_fh_set_game_filter(id);
+}
 JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeSetAniso(JNIEnv* e, jclass c, jint level) {
   (void)e; (void)c;
   aurora_fh_set_aniso(level);

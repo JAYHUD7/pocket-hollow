@@ -67,7 +67,10 @@ static wgpu::RenderPipeline g_ResampleRcasPipeline;
 static TextureWithSampler g_fsrEasuBuffer;
 // FSR on/off: starts from FOXHOLLOW_UPSCALER, can be flipped live from the in-game menu.
 static std::atomic<int> g_fhFsr{-1};
-static std::atomic<int> g_fhPhotoFilter{0};
+static std::atomic<int> g_fhPhotoFilter{-1};  // photo mode's look while it is open; -1 = photo mode is not choosing
+static std::atomic<int> g_fhFilterStrength{70};  // percent, how much of the filter is mixed in
+static std::atomic<int> g_fhGameFilter{0};
+static std::atomic<int> g_fhFilter2{0};          // second slot: a colour look laid over the first; id * 32 + strength / 5    // the Screen Filter setting for normal play
 static bool fh_fsr_enabled() noexcept {
   int v = g_fhFsr.load(std::memory_order_relaxed);
   if (v < 0) {
@@ -78,6 +81,7 @@ static bool fh_fsr_enabled() noexcept {
   return v != 0;
 }
 static wgpu::Buffer g_ResampleUniformBuffer;
+static wgpu::Buffer g_ResampleUniformBuffer2;  // for Filter 2 when it runs as its own pass
 static TextureWithSampler g_resampledFrameBuffer;
 
 static wgpu::Adapter g_adapter;
@@ -386,15 +390,26 @@ fn sgsr_w(dx: f32, dy: f32, c: f32, stdv: f32) -> vec2<f32> {
     return vec2<f32>(w, w * c);
 }
 
-// Photo mode looks (uniforms.pad.y = which one; 0 = none, the normal case, costs one compare).
-fn fh_photo(c_in: vec3<f32>, frag: vec2<f32>) -> vec3<f32> {
-    let id = i32(uniforms.pad.y + 0.5);
+fn fh_tap(uv: vec2<f32>) -> vec3<f32> { return textureSampleLevel(t, s, uv, 0.0).rgb; }
+fn fh_luma(c: vec3<f32>) -> f32 { return dot(c, vec3<f32>(0.299, 0.587, 0.114)); }
+
+// Screen filters, for normal play and photo mode (uniforms.pad.y = which one; 0 = none costs one compare).
+// Ids are saved in settings: only ever add to the end.
+// One slot: `packed` is id * 32 + strength in steps of 5%.
+fn fh_filter(packed: i32, c_in: vec3<f32>, frag: vec2<f32>) -> vec3<f32> {
+    let id = packed / 32;
     if (id == 0) {
         return c_in;
     }
+    let k = f32(packed % 32) / 20.0;  // Filter Strength, 0..1
     var c = c_in;
+    var base = c_in;                  // what the filter is mixed back into
+    var mask = 1.0;
     let l = dot(c, vec3<f32>(0.299, 0.587, 0.114));
     var vig = 0.0;
+    let uv = (frag - uniforms.origin) / vec2<f32>(uniforms.frame_width, uniforms.frame_height);
+    // One step for the filters that look at neighbours: about a pixel and a half at 1080p, the same on any screen.
+    let px = vec2<f32>(1.0 / uniforms.frame_width, 1.0 / uniforms.frame_height) * max(uniforms.frame_height / 720.0, 1.0);
     switch id {
         case 1 {  // Vivid
             c = mix(vec3<f32>(l), c, 1.38);
@@ -436,14 +451,130 @@ fn fh_photo(c_in: vec3<f32>, frag: vec2<f32>) -> vec3<f32> {
             else if (q < 2.5) { c = vec3<f32>(0.55, 0.67, 0.06); }
             else { c = vec3<f32>(0.61, 0.74, 0.06); }
         }
+        case 10 {  // Remaster: crisper detail, richer colour, a gentle contrast curve
+            let n = (fh_tap(uv + vec2<f32>(px.x, 0.0)) + fh_tap(uv - vec2<f32>(px.x, 0.0))
+                   + fh_tap(uv + vec2<f32>(0.0, px.y)) + fh_tap(uv - vec2<f32>(0.0, px.y))) * 0.25;
+            c = clamp(c + (c - n) * 0.6, vec3<f32>(0.0), vec3<f32>(1.0));
+            c = clamp(mix(vec3<f32>(l), c, 1.2), vec3<f32>(0.0), vec3<f32>(1.0));
+            c = mix(c, c * c * (3.0 - 2.0 * c), 0.4);
+        }
+        case 11 {  // Glow: bright areas bleed soft light
+            var g = vec3<f32>(0.0);
+            for (var i = 0; i < 8; i++) {
+                let a = f32(i) * 0.7853982;
+                let r = select(4.0, 9.0, (i & 1) == 1);
+                g += max(fh_tap(uv + vec2<f32>(cos(a), sin(a)) * px * r) - vec3<f32>(0.45), vec3<f32>(0.0));
+            }
+            g = g * (1.7 / 8.0);
+            c = vec3<f32>(1.0) - (vec3<f32>(1.0) - c) * (vec3<f32>(1.0) - clamp(g, vec3<f32>(0.0), vec3<f32>(1.0)));
+            c = mix(vec3<f32>(l), c, 1.1);
+        }
+        case 12 {  // Cinematic: teal shadows, warm highlights
+            c = mix(vec3<f32>(l), c, 0.92);
+            c += mix(vec3<f32>(-0.035, 0.02, 0.055), vec3<f32>(0.06, 0.02, -0.05), smoothstep(0.15, 0.8, l));
+            c = (c - 0.5) * 1.16 + 0.5;
+            vig = 0.38;
+        }
+        case 13 {  // Golden Hour
+            c = mix(vec3<f32>(l), c, 1.12) * vec3<f32>(1.12, 1.02, 0.82);
+            c += vec3<f32>(0.10, 0.05, 0.0) * smoothstep(0.5, 1.0, l);
+            vig = 0.22;
+        }
+        case 14 {  // Toon: flat shading bands and ink outlines
+            let ex = fh_luma(fh_tap(uv + vec2<f32>(px.x, 0.0))) - fh_luma(fh_tap(uv - vec2<f32>(px.x, 0.0)));
+            let ey = fh_luma(fh_tap(uv + vec2<f32>(0.0, px.y))) - fh_luma(fh_tap(uv - vec2<f32>(0.0, px.y)));
+            let e = smoothstep(0.07, 0.2, length(vec2<f32>(ex, ey)));
+            let band = (floor(l * 5.0) + 0.6) / 5.0;
+            c = mix(vec3<f32>(l), c, 1.3) * (band / max(l, 0.04));
+            c *= 1.0 - e * 0.75;
+        }
+        case 15 {  // Sketch: pencil lines on paper with a wash of colour
+            let ex = fh_luma(fh_tap(uv + vec2<f32>(px.x, 0.0))) - fh_luma(fh_tap(uv - vec2<f32>(px.x, 0.0)));
+            let ey = fh_luma(fh_tap(uv + vec2<f32>(0.0, px.y))) - fh_luma(fh_tap(uv - vec2<f32>(0.0, px.y)));
+            let e = smoothstep(0.03, 0.16, length(vec2<f32>(ex, ey)));
+            let paper = vec3<f32>(0.96, 0.94, 0.88) * (0.72 + 0.28 * smoothstep(0.0, 0.6, l));
+            c = mix(paper, c, 0.22) * (1.0 - e * 0.9);
+        }
+        case 16 {  // CRT: curved glass, thick scanlines, phosphor stripes, colour bleed, glow
+            let cc = uv * 2.0 - vec2<f32>(1.0);
+            let wuv = cc * (1.0 + 0.075 * dot(cc, cc)) / 1.075 * 0.5 + vec2<f32>(0.5);
+            let edge = min(min(wuv.x, 1.0 - wuv.x), min(wuv.y, 1.0 - wuv.y));
+            if (edge <= 0.0) {
+                return vec3<f32>(0.0);
+            }
+            let bleed = vec2<f32>(px.x * 1.1, 0.0);
+            let mid = fh_tap(wuv);
+            let lft = fh_tap(wuv - bleed * 2.0);
+            let rgt = fh_tap(wuv + bleed * 2.0);
+            base = mid;
+            mask = smoothstep(0.0, 0.012, edge);
+            c = vec3<f32>(fh_tap(wuv + bleed).r, mid.g, fh_tap(wuv - bleed).b);
+            c = mix(c, (lft + rgt) * 0.5, 0.3);                                   // soft horizontal smear
+            c += max((lft + rgt + mid) / 3.0 - vec3<f32>(0.5), vec3<f32>(0.0)) * 0.35;  // glow off bright areas
+            let lum = fh_luma(c);
+            let period = max(floor(uniforms.frame_height / 240.0), 3.0);          // about 240 visible lines
+            let beam = 0.5 + 0.5 * cos(6.2831853 * fract(wuv.y * uniforms.frame_height / period));
+            c *= mix(0.22 + 0.3 * lum, 1.0, beam);                                // bright lines bloom wider
+            let m = i32(frag.x) % 3;
+            if (m == 0) { c *= vec3<f32>(1.3, 0.78, 0.78); }
+            else if (m == 1) { c *= vec3<f32>(0.78, 1.3, 0.78); }
+            else { c *= vec3<f32>(0.78, 0.78, 1.3); }
+            c = c * 1.55;
+            vig = 0.45;
+        }
+        case 17 {  // Pixel: chunky pixels and fewer colours
+            let cell = max(floor(uniforms.frame_height / mix(540.0, 240.0, k)), 2.0);
+            let snapped = (floor((frag - uniforms.origin) / cell) + vec2<f32>(0.5)) * cell
+                          / vec2<f32>(uniforms.frame_width, uniforms.frame_height);
+            c = fh_tap(snapped);
+            base = c;
+            c = mix(vec3<f32>(fh_luma(c)), c, 1.15);
+            c = floor(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)) * 7.0 + vec3<f32>(0.5)) / 7.0;
+        }
+        case 18 {  // VHS: colour fringes, washed out, faint lines
+            let off = vec2<f32>(px.x * 2.5, 0.0);
+            c = vec3<f32>(fh_tap(uv + off).r, c.g, fh_tap(uv - off).b);
+            c = mix(vec3<f32>(fh_luma(c)), c, 0.82) * 0.9 + vec3<f32>(0.06, 0.055, 0.07);
+            let period = max(floor(uniforms.frame_height / 270.0), 2.0);
+            c *= mix(1.0, 0.9, step(0.5, fract((frag.y - uniforms.origin.y) / period)));
+            vig = 0.25;
+        }
+        case 19 {  // Night Vision
+            let period = max(floor(uniforms.frame_height / 360.0), 2.0);
+            let v = clamp(l * 1.6 + 0.04, 0.0, 1.0) * mix(1.0, 0.8, step(0.5, fract((frag.y - uniforms.origin.y) / period)));
+            c = vec3<f32>(0.10, 1.0, 0.22) * v + vec3<f32>(0.25) * smoothstep(0.75, 1.0, v);
+            vig = 0.65;
+        }
+        case 20 {  // Clarity: more local contrast and crisper detail, colours left alone
+            var wide = vec3<f32>(0.0);
+            for (var i = 0; i < 8; i++) {
+                let a = f32(i) * 0.7853982 + 0.39;
+                let r = select(4.0, 9.0, (i & 1) == 1);
+                wide += fh_tap(uv + vec2<f32>(cos(a), sin(a)) * px * r);
+            }
+            wide = wide / 8.0;
+            let near = (fh_tap(uv + vec2<f32>(px.x, 0.0)) + fh_tap(uv - vec2<f32>(px.x, 0.0))
+                      + fh_tap(uv + vec2<f32>(0.0, px.y)) + fh_tap(uv - vec2<f32>(0.0, px.y))) * 0.25;
+            let mids = 1.0 - 0.6 * abs(l * 2.0 - 1.0);   // leave deep shadows and highlights mostly alone
+            c = c + (c - wide) * 0.6 * mids + (c - near) * 0.45;
+        }
         default {}
     }
     if (vig > 0.0) {
-        let uv = (frag - uniforms.origin) / vec2<f32>(uniforms.frame_width, uniforms.frame_height);
         let d = distance(uv, vec2<f32>(0.5, 0.5)) * 1.41421;
         c *= 1.0 - vig * smoothstep(0.45, 1.0, d);
     }
-    return clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+    return mix(base, clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), k) * mask;
+}
+
+// Filter 1, then Filter 2 over its result. In one pass Filter 2 is only ever a colour look; a Filter 2 that reads
+// neighbouring pixels gets a pass of its own (fh_filter_prepass) and arrives here alone, as slot 1.
+fn fh_photo(c_in: vec3<f32>, frag: vec2<f32>) -> vec3<f32> {
+    let packed = i32(uniforms.pad.y + 0.5);
+    if (packed < 32) {
+        return c_in;
+    }
+    return fh_filter(packed / 1024, fh_filter(packed % 1024, c_in, frag), frag);
 }
 
 @fragment
@@ -984,6 +1115,7 @@ void create_resample_pipeline() {
       .size = AURORA_ALIGN(sizeof(ResampleUniformBlock), 16),
   };
   g_ResampleUniformBuffer = g_device.CreateBuffer(&uniformBufferDescriptor);
+  g_ResampleUniformBuffer2 = g_device.CreateBuffer(&uniformBufferDescriptor);
 }
 
 wgpu::BindGroup create_copy_bind_group(const TextureWithSampler& source) {
@@ -1005,6 +1137,106 @@ wgpu::BindGroup create_copy_bind_group(const TextureWithSampler& source) {
   return g_device.CreateBindGroup(&bindGroupDescriptor);
 }
 
+// --- Screen filter slots -------------------------------------------------------------------------------------------
+// Filters that read neighbouring pixels of the picture. As Filter 2 they must read Filter 1's finished picture, which
+// takes a pass of its own; the colour looks just take the colour they are handed and stack in one pass.
+static bool fh_filter_structural(int id) {
+  return id == 10 || id == 11 || id == 14 || id == 15 || id == 16 || id == 17 || id == 18 || id == 20;
+}
+// Each slot is id * 32 + strength / 5. `twoPass` is set when Filter 2 needs Filter 1 drawn first.
+static void fh_filter_slots(int& slot1, int& slot2, bool& twoPass) {
+  const int photo = g_fhPhotoFilter.load(std::memory_order_relaxed);
+  const int id1 = photo >= 0 ? photo : g_fhGameFilter.load(std::memory_order_relaxed);
+  slot1 = id1 * 32 + g_fhFilterStrength.load(std::memory_order_relaxed) / 5;
+  slot2 = g_fhFilter2.load(std::memory_order_relaxed);
+  if (slot2 / 32 == id1) {
+    slot2 = 0;  // never the same filter twice
+  }
+  if (id1 == 0) {
+    slot1 = slot2;  // a lone Filter 2 is just one filter
+    slot2 = 0;
+  }
+  twoPass = slot2 != 0 && fh_filter_structural(slot2 / 32);
+}
+static bool g_fhPrepassDone = false;
+
+// When Filter 2 needs it: draws the upscaled frame with Filter 1 into a screen-sized texture, before the swapchain
+// pass begins. resample_present_into then draws that texture with Filter 2. Costs nothing in every other case.
+bool fh_filter_prepass(const wgpu::CommandEncoder& encoder, const Viewport& viewport) {
+  g_fhPrepassDone = false;
+  int slot1 = 0, slot2 = 0;
+  bool twoPass = false;
+  fh_filter_slots(slot1, slot2, twoPass);
+  const auto& source = present_source();
+  const uint32_t width = viewport_extent(viewport.width);
+  const uint32_t height = viewport_extent(viewport.height);
+  if (!twoPass || !g_ResamplePipeline || !source.view || width == 0 || height == 0) {
+    return false;
+  }
+  if (!g_resampledFrameBuffer.view || g_resampledFrameBuffer.size.width != width ||
+      g_resampledFrameBuffer.size.height != height || g_resampledFrameBuffer.format != source.format) {
+    g_resampledFrameBuffer = create_render_texture(width, height, false);
+  }
+  const bool useSgsr = fh_fsr_enabled() && g_ResampleEasuPipeline && source.size.width < width && source.size.height < height;
+  ResampleUniformBlock uniform{
+      .samplerMode = sampler_mode(g_Resampler),
+      .frameWidth = static_cast<float>(width),
+      .frameHeight = static_cast<float>(height),
+  };
+  uniform.pad[0] = static_cast<float>(g_fhFsr.load(std::memory_order_relaxed));
+  uniform.pad[1] = static_cast<float>(slot1);
+  if (useSgsr) {
+    const float inW = static_cast<float>(source.size.width);
+    const float inH = static_cast<float>(source.size.height);
+    uniform.easuCon[0] = 1.f / inW;
+    uniform.easuCon[1] = 1.f / inH;
+    uniform.easuCon[2] = inW;
+    uniform.easuCon[3] = inH;
+    uniform.rcasSharpness = 2.0f;
+  }
+  g_queue.WriteBuffer(g_ResampleUniformBuffer, 0, &uniform, sizeof(uniform));
+  const std::array bindGroupEntries{
+      wgpu::BindGroupEntry{
+          .binding = 0,
+          .buffer = g_ResampleUniformBuffer,
+          .size = AURORA_ALIGN(sizeof(ResampleUniformBlock), 16),
+      },
+      wgpu::BindGroupEntry{
+          .binding = 1,
+          .sampler = source.sampler,
+      },
+      wgpu::BindGroupEntry{
+          .binding = 2,
+          .textureView = source.view,
+      },
+  };
+  const wgpu::BindGroupDescriptor bindGroupDescriptor{
+      .layout = g_ResampleBindGroupLayout,
+      .entryCount = bindGroupEntries.size(),
+      .entries = bindGroupEntries.data(),
+  };
+  const std::array attachments{
+      wgpu::RenderPassColorAttachment{
+          .view = g_resampledFrameBuffer.view,
+          .loadOp = wgpu::LoadOp::Clear,
+          .storeOp = wgpu::StoreOp::Store,
+      },
+  };
+  const wgpu::RenderPassDescriptor renderPassDescriptor{
+      .label = "Screen filter 1 pass",
+      .colorAttachmentCount = attachments.size(),
+      .colorAttachments = attachments.data(),
+  };
+  const auto pass = encoder.BeginRenderPass(&renderPassDescriptor);
+  pass.SetPipeline(useSgsr ? g_ResampleEasuPipeline : g_ResamplePipeline);
+  pass.SetBindGroup(0, g_device.CreateBindGroup(&bindGroupDescriptor), 0, nullptr);
+  pass.SetViewport(0.f, 0.f, static_cast<float>(width), static_cast<float>(height), 0.f, 1.f);
+  pass.Draw(3);
+  pass.End();
+  g_fhPrepassDone = true;
+  return true;
+}
+
 // Draws the resampled (or SGSR-upscaled) frame straight into an already-begun swapchain pass whose viewport is the
 // present viewport. Saves a full-screen write + read every frame versus resample_present_source + copy.
 bool resample_present_into(const wgpu::RenderPassEncoder& pass, const Viewport& viewport) {
@@ -1014,6 +1246,46 @@ bool resample_present_into(const wgpu::RenderPassEncoder& pass, const Viewport& 
   if (!g_ResamplePipeline || !source.view || width == 0 || height == 0) {
     return false;
   }
+  int slot1 = 0, slot2 = 0;
+  bool twoPass = false;
+  fh_filter_slots(slot1, slot2, twoPass);
+  if (g_fhPrepassDone && g_resampledFrameBuffer.view) {
+    // Filter 1 is already drawn at screen size: show that picture through Filter 2. Its own uniform buffer, because
+    // both passes are recorded before either runs.
+    g_fhPrepassDone = false;
+    ResampleUniformBlock second{
+        .frameWidth = static_cast<float>(width),
+        .frameHeight = static_cast<float>(height),
+    };
+    second.pad[1] = static_cast<float>(slot2);
+    second.origin[0] = std::floor(viewport.left);
+    second.origin[1] = std::floor(viewport.top);
+    g_queue.WriteBuffer(g_ResampleUniformBuffer2, 0, &second, sizeof(second));
+    const std::array secondEntries{
+        wgpu::BindGroupEntry{
+            .binding = 0,
+            .buffer = g_ResampleUniformBuffer2,
+            .size = AURORA_ALIGN(sizeof(ResampleUniformBlock), 16),
+        },
+        wgpu::BindGroupEntry{
+            .binding = 1,
+            .sampler = g_resampledFrameBuffer.sampler,
+        },
+        wgpu::BindGroupEntry{
+            .binding = 2,
+            .textureView = g_resampledFrameBuffer.view,
+        },
+    };
+    const wgpu::BindGroupDescriptor secondDescriptor{
+        .layout = g_ResampleBindGroupLayout,
+        .entryCount = secondEntries.size(),
+        .entries = secondEntries.data(),
+    };
+    pass.SetPipeline(g_ResamplePipeline);
+    pass.SetBindGroup(0, g_device.CreateBindGroup(&secondDescriptor), 0, nullptr);
+    pass.Draw(3);
+    return true;
+  }
   const bool useSgsr = fh_fsr_enabled() && g_ResampleEasuPipeline && source.size.width < width && source.size.height < height;
   ResampleUniformBlock uniform{
       .samplerMode = sampler_mode(g_Resampler),
@@ -1021,7 +1293,8 @@ bool resample_present_into(const wgpu::RenderPassEncoder& pass, const Viewport& 
       .frameHeight = static_cast<float>(height),
   };
   uniform.pad[0] = static_cast<float>(g_fhFsr.load(std::memory_order_relaxed));
-  uniform.pad[1] = static_cast<float>(g_fhPhotoFilter.load(std::memory_order_relaxed));
+  // 10 bits per slot (20 bits, exact in a float). If the pass for Filter 2 could not run, Filter 1 alone is shown.
+  uniform.pad[1] = static_cast<float>((twoPass ? 0 : slot2) * 1024 + slot1);
   uniform.origin[0] = std::floor(viewport.left);
   uniform.origin[1] = std::floor(viewport.top);
   if (useSgsr) {
@@ -1593,6 +1866,7 @@ void shutdown() {
   g_ResampleBindGroupLayout = {};
   g_ResamplePipeline = {};
   g_ResampleUniformBuffer = {};
+  g_ResampleUniformBuffer2 = {};
   g_resampledFrameBuffer = {};
   g_fsrEasuBuffer = {};
   g_ResampleEasuPipeline = {};
@@ -1696,5 +1970,12 @@ void aurora_enable_vsync(const bool enabled) {
 }
 
 // 0 = off, 1 = SGSR (edge-adaptive), 2 = lite (1 bilinear + 1 gather, clamped local-contrast sharpen)
-extern "C" void aurora_fh_set_photo_filter(int id) { aurora::webgpu::g_fhPhotoFilter.store(id < 0 || id > 9 ? 0 : id, std::memory_order_relaxed); }
+extern "C" void aurora_fh_set_photo_filter(int id) { aurora::webgpu::g_fhPhotoFilter.store(id < 0 || id > 20 ? -1 : id, std::memory_order_relaxed); }
+extern "C" void aurora_fh_set_filter_strength(int pct) { aurora::webgpu::g_fhFilterStrength.store(pct < 5 ? 5 : pct > 100 ? 100 : pct, std::memory_order_relaxed); }
+extern "C" void aurora_fh_set_filter2(int id, int pct) {
+  if (id < 0 || id > 20) id = 0;
+  pct = pct < 5 ? 5 : pct > 100 ? 100 : pct;
+  aurora::webgpu::g_fhFilter2.store(id * 32 + pct / 5, std::memory_order_relaxed);
+}
+extern "C" void aurora_fh_set_game_filter(int id) { aurora::webgpu::g_fhGameFilter.store(id < 0 || id > 20 ? 0 : id, std::memory_order_relaxed); }
 extern "C" void aurora_fh_set_fsr(int on) { aurora::webgpu::g_fhFsr.store(on < 0 ? 0 : (on > 2 ? 2 : on), std::memory_order_relaxed); }

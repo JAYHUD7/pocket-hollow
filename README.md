@@ -1,4 +1,4 @@
-# Pocket-Hollow v2.0.8 — Open Source Files
+# Pocket-Hollow v2.0.9 — Open Source Files
 
 Contains the Android launcher sources (`android/`) and all 89 modified native C/C++/header port files (`native/`), plus the native `CMakeLists.txt`.
 
@@ -7,7 +7,14 @@ All in-game options live in the PDA menu: press `L3 + R3` together (or the gear 
 ## About 120 FPS
 A 120 FPS build was developed and tested, but it isn't really playable on phones yet: keeping it from overheating took underclocking the device and an active cooling fan, and it still ran hot. Since most phones are passively cooled and can't be underclocked, 120 FPS has been shelved and that work went into the 60 FPS build instead.
 
-## What's New in v2.0.8
+## What's New in v2.0.9
+
+- **Screen filters for normal play, 20 of them, any two mixed.** They live in `fh_filter()` in the present shader (`native/gpu.cpp`); ids are saved in settings, so new ones are only added at the end. Each slot is `id * 32 + strength / 5` and both travel in `uniforms.pad.y` (10 bits each). The strength mixes the filtered colour over the plain one; CRT mixes over its curved picture and Pixel uses it for block size.
+- **One pass when possible, two when needed.** Colour looks work on the colour they are handed, so they stack in the same pass. Filters that read neighbouring pixels (Remaster, Glow, Toon, Sketch, CRT, Pixel, VHS, Clarity) must read Filter 1's finished picture when they are Filter 2: `fh_filter_prepass()` (`native/gpu.cpp`, called from `native/aurora.cpp` before the swapchain pass) draws the frame with Filter 1 into a screen-sized texture, and `resample_present_into()` then draws that through Filter 2 with a second uniform buffer. No filter, one filter, or a colour look as Filter 2 costs no extra pass.
+- **FILTERS tab** in the PDA menu (`FoxhollowActivity.java`, `buildFilterRows`): two filters, two strengths (5% steps), each list leaving out the other slot's filter. JNI in `native/main.c`: `nativeSetScreenFilter`, `nativeSetFilterStrength`, `nativeSetFilter2`. The tab keeps its index at the end and only its place on the strip moves (`tabOrder`), because the other tabs are tied to their indexes.
+- Photo Mode (`PhotoMode.java`, `native/camera.c`): starts on the player's Filter 1, skips the filter Filter 2 holds, and hands back to the player's filters on exit.
+
+## v2.0.8
 
 - **Photo Mode.** Opened from the PDA menu (Y, or the PHOTO MODE button). `native/camera.c` (`fhPhotoFrame`, at the end of the file) holds the game with its own time stop, moves the view freely within 700 units of where it started and restores it on exit; it only starts from normal play (no time stop, cutscene or pause menu active). `native/gameloop_main.c` calls it first thing in `gameUpdate`, passes `0xff` to `Obj_UpdateAllObjects` while it is on and skips the HUD, minimap and game-text draws. `native/pad.c` hands the game an idle controller while it is on.
 - **Photo looks** are a `fh_photo()` function in the present shader (`native/gpu.cpp`), picked by `uniforms.pad.y` and set through `aurora_fh_set_photo_filter`. With no look chosen it costs one compare.

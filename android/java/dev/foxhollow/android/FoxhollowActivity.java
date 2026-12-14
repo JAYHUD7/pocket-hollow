@@ -10,7 +10,7 @@ public class FoxhollowActivity extends BorealisActivity { public static native l
     static native void nativeSetRenderScale(float scale);
     static native void nativeSetHeatGuard(int on);
     static native void nativeSetUpscaler(int on);
-    static native void nativeSetAniso(int level); static native void nativeSetScreenStyle(int style); static native void nativeQuickRequest(int what); static native int nativeQuickResult(); static native long nativeQuickSaveTime(); static native void nativeSetRumble(int pct);
+    static native void nativeSetAniso(int level); static native void nativeSetScreenFilter(int id); static native void nativeSetFilterStrength(int pct); static native void nativeSetFilter2(int id, int pct); static native void nativeSetScreenStyle(int style); static native void nativeQuickRequest(int what); static native int nativeQuickResult(); static native long nativeQuickSaveTime(); static native void nativeSetRumble(int pct);
   static native void nativeSetHdTextures(int on); static native int nativeUnlockAllState(); static native void nativeCMenuButton(); static native void nativeSetCustomTextures(int on); static native int nativeUnlockAllMark();
   static final String REFL_MOD = "dev.foxhollow.reflections";
   static final String[] REFL_Q_IDS = {"low", "medium", "high"}, REFL_Q_NAMES = {"Low", "Medium", "High"};
@@ -133,7 +133,7 @@ public class FoxhollowActivity extends BorealisActivity { public static native l
       if (best != null) { WindowManager.LayoutParams lp = getWindow().getAttributes(); lp.preferredDisplayModeId = best.getModeId(); getWindow().setAttributes(lp); }
     } catch (Throwable ignored) {}
   }
-  @Override protected void onResume() { super.onResume(); applyGameEdgeToEdge20x9(); loadGyroPrefs(); applyGyro(); try { nativeSetRumble(RUMBLE_PCT[Math.max(0, Math.min(3, gfxPrefs().getInt("rumble_lvl", 3)))]); } catch (Throwable ignored) {} }
+  @Override protected void onResume() { super.onResume(); applyGameEdgeToEdge20x9(); loadGyroPrefs(); applyGyro(); try { nativeSetRumble(RUMBLE_PCT[Math.max(0, Math.min(3, gfxPrefs().getInt("rumble_lvl", 3)))]); } catch (Throwable ignored) {} try { nativeSetScreenFilter(gfxPrefs().getInt("screen_filter", 0)); nativeSetFilterStrength(PhotoMode.strengthPct(gfxPrefs())); applyFilter2(); } catch (Throwable ignored) {} }
   @Override protected void onCreate(Bundle savedInstanceState) {
     Intent i = getIntent();
     if (i != null) {
@@ -485,6 +485,27 @@ public class FoxhollowActivity extends BorealisActivity { public static native l
     gfxRow(list, d, "Gyro Sensitivity", GYRO_SENS_NAMES, new int[]{gyroSens}, v -> { gyroSens = v; p.edit().putInt("gyro_sens", v).apply(); applyGyro(); }, false);
     gfxRow(list, d, "Gyro Invert Y", off, new int[]{gyroInvY ? 1 : 0}, v -> { gyroInvY = v == 1; p.edit().putBoolean("gyro_inv_y", gyroInvY).apply(); }, false);
     gfxRow(list, d, "Gyro Invert X", off, new int[]{gyroInvX ? 1 : 0}, v -> { gyroInvX = v == 1; p.edit().putBoolean("gyro_inv_x", gyroInvX).apply(); }, false);
+  }
+  // Filter 2 is laid over Filter 1. Saved as the filter's id.
+  void applyFilter2() { SharedPreferences p = gfxPrefs(); try { nativeSetFilter2(p.getInt("screen_filter2", 0), Math.max(1, Math.min(20, p.getInt("filter2_pct", 70) / 5)) * 5); } catch (Throwable ignored) {} }
+  // In-game FILTERS tab: two slots, each a filter and how strongly it is mixed in. Filter 2 is applied to Filter 1's
+  // finished picture. Each list leaves out the filter the other slot holds, so the same one can't be set twice.
+  void buildFilterRows(LinearLayout list, float d) {
+    final SharedPreferences p = gfxPrefs(); final int n = PhotoMode.FILTER_CHOICES.length;
+    final int id1 = Math.max(0, Math.min(n - 1, p.getInt("screen_filter", 0)));
+    int saved2 = Math.max(0, Math.min(n - 1, p.getInt("screen_filter2", 0))); if (saved2 == id1 && saved2 != 0) { saved2 = 0; p.edit().putInt("screen_filter2", 0).apply(); applyFilter2(); }
+    final int id2 = saved2;
+    final java.util.ArrayList<String> names1 = new java.util.ArrayList<>(), names2 = new java.util.ArrayList<>(); final java.util.ArrayList<Integer> ids1 = new java.util.ArrayList<>(), ids2 = new java.util.ArrayList<>();
+    for (int i = 0; i < n; i++) { if (i == 0 || i != id2) { names1.add(PhotoMode.FILTER_CHOICES[i]); ids1.add(i); } if (i == 0 || i != id1) { names2.add(PhotoMode.FILTER_CHOICES[i]); ids2.add(i); } }
+    final Runnable redo = () -> list.post(() -> { list.removeAllViews(); buildFilterRows(list, d); pdaGridify(list, d); });  // the other list changes
+    TextView hd = new TextView(this); hd.setText("CHANGES APPLY INSTANTLY  \u00B7  MIX ANY TWO FILTERS, EACH AT ITS OWN STRENGTH"); hd.setTextColor(0xFF7DD3FC); hd.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); hd.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f); hd.setPadding(0, 0, 0, Math.round(6f*d)); list.addView(hd);
+    pdaSection(list, d, "FILTER 1");
+    gfxRow(list, d, "Filter 1", names1.toArray(new String[0]), new int[]{Math.max(0, ids1.indexOf(id1))}, v -> { p.edit().putInt("screen_filter", ids1.get(v)).apply(); try { nativeSetScreenFilter(ids1.get(v)); } catch (Throwable ignored) {} redo.run(); }, false);
+    gfxRow(list, d, "Filter 1 Strength", PhotoMode.STRENGTH_NAMES, new int[]{PhotoMode.strengthPct(p) / 5 - 1}, v -> { p.edit().putInt("filter_pct", (v + 1) * 5).apply(); try { nativeSetFilterStrength((v + 1) * 5); } catch (Throwable ignored) {} }, false);
+    pdaSection(list, d, "FILTER 2  \u00B7  APPLIED ON TOP OF FILTER 1");
+    gfxRow(list, d, "Filter 2", names2.toArray(new String[0]), new int[]{Math.max(0, ids2.indexOf(id2))}, v -> { p.edit().putInt("screen_filter2", ids2.get(v)).apply(); applyFilter2(); redo.run(); }, false);
+    gfxRow(list, d, "Filter 2 Strength", PhotoMode.STRENGTH_NAMES, new int[]{Math.max(1, Math.min(20, p.getInt("filter2_pct", 70) / 5)) - 1}, v -> { p.edit().putInt("filter2_pct", (v + 1) * 5).apply(); applyFilter2(); }, false);
+    TextView ph = new TextView(this); ph.setText("ORDER MATTERS: FILTER 2 WORKS ON FILTER 1'S PICTURE.   TRY  TOON + CRT  \u00B7  CLARITY + CINEMATIC  \u00B7  PIXEL + HANDHELD  \u00B7  GLOW + VHS.\nPHOTO MODE CYCLES FILTER 1 AND KEEPS FILTER 2."); ph.setTextColor(0xFF64748B); ph.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); ph.setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f); ph.setPadding(Math.round(4f*d), Math.round(8f*d), 0, Math.round(8f*d)); list.addView(ph);
   }
   void buildGfxRows(LinearLayout list, float d) {
     final SharedPreferences p = gfxPrefs(); final String[] off = {"Off", "On"};
@@ -947,9 +968,13 @@ public class FoxhollowActivity extends BorealisActivity { public static native l
     GradientDrawable ed = new GradientDrawable(); ed.setColor(0xEE0E4A6E); ed.setCornerRadius(4f*d); ed.setStroke(Math.max(2, Math.round(2.2f*d)), 0xFF38BDF8);
     android.graphics.drawable.StateListDrawable s = new android.graphics.drawable.StateListDrawable(); s.addState(new int[]{android.R.attr.state_activated}, ed); s.addState(new int[]{android.R.attr.state_focused}, f); s.addState(new int[]{android.R.attr.state_pressed}, f); s.addState(new int[]{}, n); return s;
   }
+  static int fhIndexOf(int[] a, int v) { for (int i = 0; i < a.length; i++) if (a[i] == v) return i; return 0; }
   void showAmethystMenu() {
     final float d = getResources().getDisplayMetrics().density;
-    final String[] baseTabs = amethystMod ? new String[]{"GRAPHICS", "CAMERA", "CHARACTER", "CONTROLS", "CHEATS", "MODS", "TROPHIES", "QUICK SAVE"} : new String[]{"GRAPHICS", "CONTROLS", "QUICK SAVE"}; final String[] tabs = java.util.Arrays.copyOf(baseTabs, baseTabs.length + (betterAimLoaded() ? 1 : 0)); if (tabs.length > baseTabs.length) tabs[baseTabs.length] = "AIMING"; final int nTabs = tabs.length;
+    final String[] baseTabs = amethystMod ? new String[]{"GRAPHICS", "CAMERA", "CHARACTER", "CONTROLS", "CHEATS", "MODS", "TROPHIES", "QUICK SAVE"} : new String[]{"GRAPHICS", "CONTROLS", "QUICK SAVE"}; final String[] tabs = java.util.Arrays.copyOf(baseTabs, baseTabs.length + 1 + (betterAimLoaded() ? 1 : 0)); tabs[baseTabs.length] = "FILTERS"; if (tabs.length > baseTabs.length + 1) tabs[baseTabs.length + 1] = "AIMING"; final int nTabs = tabs.length;
+    // The tab code below is tied to each tab's index, so FILTERS keeps its index at the end and only its place on the
+    // strip moves: tabOrder[place on the strip] = tab index. FILTERS sits right after GRAPHICS.
+    final int[] tabOrder = new int[nTabs]; { int w = 0; tabOrder[w++] = 0; tabOrder[w++] = baseTabs.length; for (int k = 1; k < nTabs; k++) if (k != baseTabs.length) tabOrder[w++] = k; }
     final int[][] tabIdx = {{}, {4, 5, 6, 36}, {9, 0, 28}, {2, 35, 3, 7, 8, 11}, {12, 32, 13, 25, 34, 15, 16, 17, 26, 30, 31, 33}, {20, 21, 27, 29, 22}, {}, {}};
     final String[] labels = {"Playable Character", "Camera Mode", "360\u00B0 Cam Button", "Free Cam Recenter", "Field of View", "Camera Y-Axis", "Camera X-Axis", "Staff Aim Y-Axis", "Arwing Y-Axis", "Full Cutscene Fur", "Game Audio (M)", "Bottom-Left Radar", "Infinite Health", "Infinite Magic", "Max Scarabs", "Never Feed Tricky", "Speed Boost", "Moon Jump", "Instant Dialogue Text", "Skip Cutscenes (Start)", "Hard Mode (Damage Taken)", "One-Hit Kills", "Unlock All Abilities", "Camera Distance", "Camera Height", "Max Resources", "Climb Speed (Ladders/Walls)", "Enemy Respawn Delay", "Krystal in Talking Cutscenes", "Easier Overhead Hits", "Perfect Fear Test", "Easy Flame Challenge", "Arwing Invincibility", "Easy OFP Electric Floor", "Max Fuel Cells", "C-Menu Button (360\u00B0)", "360\u00B0 Cam Sensitivity"};
     final String[][] choices = {{"Fox", "Krystal"}, {"Classic (C-Menu)", "360 Free Cam"}, {"Off", "On"}, {"L Trigger", "Z Toggle", "D-Pad Up", "D-Pad Down", "R Trigger"}, {"Default  [\u25A0\u25A1\u25A1\u25A1\u25A1]", "+10\u00B0  [\u25A0\u25A0\u25A1\u25A1\u25A1]", "+15\u00B0  [\u25A0\u25A0\u25A0\u25A1\u25A1]", "+20\u00B0  [\u25A0\u25A0\u25A0\u25A0\u25A1]", "+25\u00B0  [\u25A0\u25A0\u25A0\u25A0\u25A0]", "Closest  [\u25C6\u25C6\u25A1\u25A1\u25A1]", "Closer  [\u25C6\u25A1\u25A1\u25A1\u25A1]"}, {"Normal", "Inverted"}, {"Normal", "Inverted"}, {"Normal", "Inverted"}, {"Normal", "Inverted"}, {"Off (Vanilla)", "On (Always Full)"}, {"Unmuted", "Muted"}, {"Show", "Hidden"}, {"Off", "On"}, {"Off", "On"}, {"Off", "On"}, {"Off", "On"}, {"Off", "1.25x", "1.5x", "2x", "2.5x", "3x"}, {"Off", "Hold Z", "Hold D-Pad Up", "Hold Y", "Hold LB"}, {"Off", "On"}, {"Off", "On"}, {"Off", "2x", "3x"}, {"Off", "On"}, {"Off", "On"}, {"Default", "Closer", "Farther", "Farthest"}, {"Default", "Lower", "Higher", "Highest"}, {"Off", "On"}, {"Normal", "2x", "4x"}, {"Normal", "2x Longer", "4x Longer", "Never"}, {"Switch to Fox", "Keep Krystal"}, {"Off", "On"}, {"Off", "On"}, {"Off", "On"}, {"Off", "On"}, {"Off", "On"}, {"Off", "On"}, {"-"}, {"Default", "0.5x", "0.75x", "1.25x", "1.5x", "2x", "2.5x", "3x"}};
@@ -964,8 +989,8 @@ public class FoxhollowActivity extends BorealisActivity { public static native l
     TextView lHint = new TextView(this); lHint.setText("[L]"); lHint.setTextColor(0xFF38BDF8); lHint.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); lHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f); tabBar.addView(lHint); final android.widget.HorizontalScrollView tabScroll = new android.widget.HorizontalScrollView(this); tabScroll.setHorizontalScrollBarEnabled(false); tabScroll.setFillViewport(true); final LinearLayout tabStrip = new LinearLayout(this); tabStrip.setOrientation(LinearLayout.HORIZONTAL); tabScroll.addView(tabStrip, new FrameLayout.LayoutParams(-2, -2)); LinearLayout.LayoutParams tsLp = new LinearLayout.LayoutParams(0, -2, 1f); tsLp.leftMargin = Math.round(6f*d); tsLp.rightMargin = Math.round(6f*d); tabBar.addView(tabScroll, tsLp);
     final TextView[] tabViews = (TextView[]) java.lang.reflect.Array.newInstance(TextView.class, nTabs); final LinearLayout list = new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL); final Runnable[] rebuild = new Runnable[]{null};
 
-    for (int t = 0; t < nTabs; t++) {
-      final int ti = t; TextView tv = new TextView(this); tv.setText((String) java.lang.reflect.Array.get(tabs, t)); tv.setGravity(Gravity.CENTER); tv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+    for (int place = 0; place < nTabs; place++) {
+      final int t = tabOrder[place]; final int ti = t; TextView tv = new TextView(this); tv.setText((String) java.lang.reflect.Array.get(tabs, t)); tv.setGravity(Gravity.CENTER); tv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD); tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
       tv.setPadding(Math.round(6f*d), Math.round(5f*d), Math.round(6f*d), Math.round(5f*d)); tv.setPadding(Math.round(12f*d), Math.round(6f*d), Math.round(12f*d), Math.round(6f*d)); tv.setSingleLine(true); LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2); lp.leftMargin = Math.round(3f*d); lp.rightMargin = Math.round(3f*d);
       tv.setOnClickListener(v -> { java.lang.reflect.Array.setInt(curTab, 0, ti); ((Runnable) java.lang.reflect.Array.get(rebuild, 0)).run(); }); java.lang.reflect.Array.set(tabViews, t, tv); tabStrip.addView(tv, lp);
     }
@@ -976,6 +1001,7 @@ public class FoxhollowActivity extends BorealisActivity { public static native l
       for (int t = 0; t < nTabs; t++) { TextView tv = (TextView) java.lang.reflect.Array.get(tabViews, t); boolean act = (t == ct); tv.setTextColor(act ? 0xFF04101C : 0xFF93C5FD); GradientDrawable g = new GradientDrawable(); g.setColor(act ? 0xFF38BDF8 : 0x440B1F36); g.setCornerRadius(3f*d); g.setStroke(Math.max(1, Math.round(d)), act ? 0xFFFACC15 : 0x5538BDF8); tv.setBackground(g); if (act) { final TextView selTab = tv; tabScroll.post(() -> tabScroll.smoothScrollTo(Math.max(0, selTab.getLeft() - (tabScroll.getWidth() - selTab.getWidth()) / 2), 0)); } }
       list.removeAllViews(); list.post(() -> pdaGridify(list, d));
       if ("AIMING".equals(tabs[ct])) { buildAimRows(list, d); return; }
+      if ("FILTERS".equals(tabs[ct])) { buildFilterRows(list, d); return; }
       if (ct == 0) { buildGfxRows(list, d); return; }
       if (!amethystMod && ct == 1) { buildGyroRows(list, d, true); return; }
       if ((!amethystMod && ct == 2) || (amethystMod && ct == 7)) { buildQuickSaveRows(list, d, closePda[0]); return; }
@@ -1058,8 +1084,8 @@ public class FoxhollowActivity extends BorealisActivity { public static native l
         }
         if (kc == KeyEvent.KEYCODE_BUTTON_B || kc == KeyEvent.KEYCODE_BACK) { if (ev.getAction() == KeyEvent.ACTION_DOWN && ev.getRepeatCount() == 0) closePda[0].run(); return true; }
         if (kc == KeyEvent.KEYCODE_BUTTON_Y && ev.getRepeatCount() == 0) { goPhoto.run(); return true; }
-        if (kc == KeyEvent.KEYCODE_BUTTON_L1) { java.lang.reflect.Array.setInt(curTab, 0, (java.lang.reflect.Array.getInt(curTab, 0) + nTabs - 1) % nTabs); ((Runnable) java.lang.reflect.Array.get(rebuild, 0)).run(); return true; }
-        if (kc == KeyEvent.KEYCODE_BUTTON_R1) { java.lang.reflect.Array.setInt(curTab, 0, (java.lang.reflect.Array.getInt(curTab, 0) + 1) % nTabs); ((Runnable) java.lang.reflect.Array.get(rebuild, 0)).run(); return true; }
+        if (kc == KeyEvent.KEYCODE_BUTTON_L1) { java.lang.reflect.Array.setInt(curTab, 0, tabOrder[(fhIndexOf(tabOrder, java.lang.reflect.Array.getInt(curTab, 0)) + nTabs - 1) % nTabs]); ((Runnable) java.lang.reflect.Array.get(rebuild, 0)).run(); return true; }
+        if (kc == KeyEvent.KEYCODE_BUTTON_R1) { java.lang.reflect.Array.setInt(curTab, 0, tabOrder[(fhIndexOf(tabOrder, java.lang.reflect.Array.getInt(curTab, 0)) + 1) % nTabs]); ((Runnable) java.lang.reflect.Array.get(rebuild, 0)).run(); return true; }
         if (kc == KeyEvent.KEYCODE_BUTTON_X && amethystMod && java.lang.reflect.Array.getInt(curTab, 0) != 0 && java.lang.reflect.Array.getInt(curTab, 0) < 6) { SharedPreferences.Editor ed = getSharedPreferences("foxhollow_pocket_prefs_v11", MODE_PRIVATE).edit(); for (int k = 0; k < 40; k++) { int dv = (k == 2) ? 1 : 0; java.lang.reflect.Array.setInt(amVals, k, dv); ed.putInt("am_" + k, dv); } try { nativeSetKrystalSwap(0); } catch (Throwable ignored) {} ed.apply(); writeAmethystCfg(); ((Runnable) java.lang.reflect.Array.get(rebuild, 0)).run(); return true; }
       } return false;
     });

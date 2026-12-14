@@ -327,6 +327,9 @@ void end_frame() noexcept {
             .colorAttachments = attachments.data(),
             .timestampWrites = webgpu::gpu_prof::pass_writes("Present blit"),
         };
+        if (!rmlFull) {
+          webgpu::fh_filter_prepass(encoder, viewport);  // only does anything when two screen filters need two passes
+        }
         const auto pass = encoder.BeginRenderPass(&renderPassDescriptor);
         set_present_viewport(pass, viewport, webgpu::g_graphicsConfig.surfaceConfiguration.width,
                              webgpu::g_graphicsConfig.surfaceConfiguration.height);

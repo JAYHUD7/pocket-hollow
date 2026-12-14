@@ -1126,7 +1126,7 @@ int fhPhotoFrame(void) {
         sPhoto.fov = sPhotoSavedFov;
         fhPhotoWrite(view);
         Camera_UpdateViewMatrices();
-        aurora_fh_set_photo_filter(0);
+        aurora_fh_set_photo_filter(-1); /* back to the player's own Screen Filter */
         Sfx_SetObjectSoundsPaused(0);
         sPhotoOn = 0;
         return 0;

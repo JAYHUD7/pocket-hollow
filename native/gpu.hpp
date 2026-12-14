@@ -80,6 +80,7 @@ Viewport calculate_present_viewport(uint32_t surface_width, uint32_t surface_hei
                                     uint32_t content_height) noexcept;
 const TextureWithSampler& resample_present_source(const wgpu::CommandEncoder& encoder, const Viewport& viewport);
 bool resample_present_into(const wgpu::RenderPassEncoder& pass, const Viewport& viewport);
+bool fh_filter_prepass(const wgpu::CommandEncoder& encoder, const Viewport& viewport);
 void draw_clear(const wgpu::RenderPassEncoder& pass, bool clearColor, bool clearAlpha, bool clearDepth,
                 const Vec4<float>& clearColorValue, float clearDepthValue);
 

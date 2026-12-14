@@ -49,7 +49,19 @@ final class PhotoMode {
 
   // Must match fh_photo in the present shader.
   private static final String[] FILTERS = {"None", "Vivid", "Warm", "Cool", "Noir", "Sepia", "Faded Film", "Dramatic",
-      "Pastel", "Handheld"};
+      "Pastel", "Handheld", "Remaster", "Glow", "Cinematic", "Golden Hour", "Toon", "Sketch", "CRT", "Pixel", "VHS",
+      "Night Vision", "Clarity"};
+  /** Filter Strength choices (GRAPHICS tab): 5% to 100% in steps of 5. */
+  static final String[] STRENGTH_NAMES = new String[20];
+  static { for (int i = 0; i < 20; i++) STRENGTH_NAMES[i] = (i + 1) * 5 + "%"; }
+  /** The saved Filter Strength as a percent, always a multiple of 5 from 5 to 100 (70 until the player picks one). */
+  static int strengthPct(android.content.SharedPreferences p) {
+    return Math.max(1, Math.min(20, p.getInt("filter_pct", 70) / 5)) * 5;
+  }
+  /** The same list as the in-game Screen Filter setting shows it. */
+  static final String[] FILTER_CHOICES = {"Off", "Vivid", "Warm", "Cool", "Noir", "Sepia", "Faded Film", "Dramatic",
+      "Pastel", "Handheld", "Remaster", "Glow", "Cinematic", "Golden Hour", "Toon", "Sketch", "CRT", "Pixel", "VHS",
+      "Night Vision", "Clarity"};
   private static final int STRAFE = 0, FORWARD = 1, UP = 2, LOOK_X = 3, LOOK_Y = 4, ZOOM = 5, TILT = 6;
   private static final int CYAN = 0xFF38BDF8, TEXT = 0xFFE0F2FE, AMBER = 0xFFFACC15;
 
@@ -98,6 +110,8 @@ final class PhotoMode {
 
   private void open() {
     live = true;
+    // Start on the look the player already plays with, so opening photo mode does not change the picture.
+    filter = Math.max(0, Math.min(FILTERS.length - 1, act.gfxPrefs().getInt("screen_filter", 0)));
     act.photoChrome(false);
     root = new FrameLayout(act);
     root.setOnTouchListener(this::touch);
@@ -216,7 +230,7 @@ final class PhotoMode {
   void exit() {
     if (!live) { act.photo = null; return; }
     live = false;
-    try { nativeFilter(0); nativeSet(0); } catch (Throwable ignored) {}
+    try { nativeFilter(-1); nativeSet(0); } catch (Throwable ignored) {}
     final View r = root;
     if (r != null) r.animate().alpha(0f).setDuration(120).withEndAction(() -> {
       if (r.getParent() instanceof ViewGroup) ((ViewGroup) r.getParent()).removeView(r);
@@ -233,7 +247,9 @@ final class PhotoMode {
   }
 
   private void stepFilter(int by) {
-    filter = (filter + by + FILTERS.length) % FILTERS.length;
+    // Skip the one Filter 2 holds: the same filter is never applied twice.
+    final int held = act.gfxPrefs().getInt("screen_filter2", 0);
+    do { filter = (filter + by + FILTERS.length) % FILTERS.length; } while (filter != 0 && filter == held);
     showFilter();
   }
 

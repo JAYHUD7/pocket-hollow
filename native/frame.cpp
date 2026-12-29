@@ -40,6 +40,25 @@
 extern "C" void fhAdpfReportFrame(int64_t workNs) __attribute__((weak));
 #endif
 
+#ifdef _WIN32
+#include <thread>
+extern "C" __declspec(dllimport) unsigned int __stdcall timeBeginPeriod(unsigned int);
+#pragma comment(lib, "winmm.lib")
+static void fh_win_timer_1ms() { timeBeginPeriod(1); }
+#endif
+
+namespace {
+std::atomic<int> g_fhLiveLimit{-1};
+std::atomic<int64_t> g_fhLivePeriodNs{0};
+} // namespace
+extern "C" void aurora_fh_set_frame_limit(int limit, long long periodNs) {
+  g_fhLivePeriodNs.store(periodNs > 0 ? periodNs : 0, std::memory_order_relaxed);
+  g_fhLiveLimit.store(limit, std::memory_order_relaxed);
+}
+
+#ifdef _WIN32
+extern "C" void fhPcSpikePresent(int at);
+#endif
 namespace aurora::gfx {
 using namespace detail;
 using webgpu::g_device;
@@ -189,6 +208,16 @@ void wait_for_gpu_progress(std::chrono::nanoseconds sleepDuration) {
   if (render_worker::is_idle()) {
     enqueue_process_events();
   }
+#ifdef _WIN32
+  // The shortest Windows sleep is 1-2 ms, which is a late frame at high rates: wait short times out awake.
+  if (sleepDuration < std::chrono::milliseconds{1}) {
+    const auto until = PresentClock::now() + sleepDuration;
+    do {
+      std::this_thread::yield();
+    } while (PresentClock::now() < until);
+    return;
+  }
+#endif
   std::this_thread::sleep_for(sleepDuration);
 }
 
@@ -727,7 +756,52 @@ void gpu_synchronize() { render_worker::synchronize(); }
 
 void synchronize() { render_worker::synchronize(); }
 
+#ifdef _WIN32
+// Desktop frame limiter: runs when a frame is finished, right before it is sent to the screen, so the screen gets
+// frames at an even spacing however long each one took to build. Finished frames wait here a moment (the reserve,
+// 2.5 ms or less), so the small ups and downs of a normal frame never reach the screen. A frame that comes late
+// moves the schedule; reserve beyond what is needed is given back slowly to keep the delay low.
+void before_present() noexcept {
+  static int s_envLimit = -1;
+  if (s_envLimit < 0) {
+    const char* envLim = std::getenv("FOXHOLLOW_FRAME_LIMIT");
+    s_envLimit = (envLim && envLim[0]) ? std::atoi(envLim) : 60;
+    if (s_envLimit < 0) s_envLimit = 60;
+  }
+  const int liveLimit = g_fhLiveLimit.load(std::memory_order_relaxed);
+  const int limit = liveLimit >= 0 ? liveLimit : s_envLimit;
+  if (limit <= 0) return;
+  const int64_t livePeriod = g_fhLivePeriodNs.load(std::memory_order_relaxed);
+  const auto period = std::chrono::nanoseconds(liveLimit >= 0 && livePeriod > 0 ? livePeriod : 1000000000LL / limit);
+  static PresentClock::time_point s_target{};
+  static std::chrono::nanoseconds s_period{0};
+  const auto now = PresentClock::now();
+  const std::chrono::nanoseconds reserve =
+      std::min<std::chrono::nanoseconds>(std::chrono::microseconds(2500), period * 2 / 5);
+  if (s_period != period || now >= s_target || s_target - now > 2 * period) {
+    // After a real hitch build the reserve up again at once, inside the hitch, instead of through more late frames.
+    const bool hitch = s_period != period || now - s_target > period / 2;
+    s_period = period;
+    s_target = now + period + (hitch ? reserve : reserve / 8);
+    return;
+  }
+  const auto deadline = s_target;
+  s_target += period;
+  if (deadline - now > reserve + std::chrono::microseconds(500)) s_target -= std::chrono::microseconds(2);
+  // Sleep (1 ms timer) until ~2 ms before the deadline; the spin covers the rest.
+  static bool s_timer = (fh_win_timer_1ms(), true);
+  (void)s_timer;
+  const auto coarse = deadline - std::chrono::milliseconds(2);
+  if (now < coarse) std::this_thread::sleep_until(coarse);
+  while (PresentClock::now() < deadline) {
+  }
+}
+#endif
+
 void after_present() noexcept {
+#ifdef _WIN32
+  fhPcSpikePresent(1); // test runs only (port/src/pc/fhpc_spikes.cpp)
+#endif
   const auto now = PresentClock::now();
   const int64_t nowNs = timestamp_ns(now);
   const int64_t previousPresentNs = g_lastPresentNs.exchange(nowNs, std::memory_order_acq_rel);
@@ -744,19 +818,32 @@ void after_present() noexcept {
     static PresentClock::time_point s_fhPrev{};
     static PresentClock::time_point s_fhTarget{};
 
-    static int s_limit = -1;
-    if (s_limit < 0) {
+    static int s_envLimit = -1;
+    if (s_envLimit < 0) {
 #ifdef __ANDROID__
       prctl(PR_SET_TIMERSLACK, 1, 0, 0, 0);
 #endif
       const char* envLim = std::getenv("FOXHOLLOW_FRAME_LIMIT");
-      s_limit = (envLim && envLim[0]) ? std::atoi(envLim) : 60;
-      if (s_limit < 0) s_limit = 60;
+      s_envLimit = (envLim && envLim[0]) ? std::atoi(envLim) : 60;
+      if (s_envLimit < 0) s_envLimit = 60;
+    }
+    // A live setting (aurora_fh_set_frame_limit) wins over the start-up environment value.
+    const int liveLimit = g_fhLiveLimit.load(std::memory_order_relaxed);
+    const int s_limit = liveLimit >= 0 ? liveLimit : s_envLimit;
+    const int64_t livePeriod = g_fhLivePeriodNs.load(std::memory_order_relaxed);
+    static int s_prevLimit = -2;
+    static int64_t s_prevPeriod = -2;
+    if (s_limit != s_prevLimit || livePeriod != s_prevPeriod) {
+      s_prevLimit = s_limit;
+      s_prevPeriod = livePeriod;
+      s_fhTarget = {};
     }
 
     auto cur = PresentClock::now();
+    // Windows waits in before_present() instead.
+#ifndef _WIN32
     if (s_limit > 0) {
-      const auto period = std::chrono::nanoseconds(1000000000LL / s_limit);
+      const auto period = std::chrono::nanoseconds(liveLimit >= 0 && livePeriod > 0 ? livePeriod : 1000000000LL / s_limit);
       if (s_fhTarget.time_since_epoch().count() == 0 || cur >= s_fhTarget + period) {
         // Real slowdown or first frame: do NOT stall, re-anchor cleanly
         s_fhTarget = cur + period;
@@ -767,9 +854,18 @@ void after_present() noexcept {
         if (PresentClock::now() < wake) {
           const auto wakeNs =
               std::chrono::duration_cast<std::chrono::nanoseconds>(wake.time_since_epoch()).count();
+#ifdef _WIN32
+          // Windows: sleep (1 ms timer) until ~2 ms before the deadline; the spin below covers the rest.
+          (void)wakeNs;
+          static bool s_fhTimer = (fh_win_timer_1ms(), true);
+          (void)s_fhTimer;
+          const auto coarse = deadline - std::chrono::milliseconds(2);
+          if (PresentClock::now() < coarse) std::this_thread::sleep_until(coarse);
+#else
           struct timespec ts{static_cast<time_t>(wakeNs / 1000000000LL), static_cast<long>(wakeNs % 1000000000LL)};
           while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, nullptr) == EINTR) {
           }
+#endif
         }
         while (PresentClock::now() < deadline) {
 #if defined(__aarch64__)
@@ -779,6 +875,7 @@ void after_present() noexcept {
         cur = PresentClock::now();
       }
     }
+#endif
 
     static PresentClock::time_point s_winStart{};
     static uint32_t s_winFrames = 0;

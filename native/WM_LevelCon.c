@@ -213,7 +213,7 @@ void WM_LevelControl_update(GameObject* obj) {
         GameBitLatch_Update(&state->musicLatch, 0x20, -1, -1, 0xCBB, 0xC4);
     }
     WM_LevelControl_updateSkyLighting(obj);
-    state->frameCounter++;
+    state->frameCounter += gFhTickStep;
 }
 
 void WM_LevelControl_init(GameObject* obj) {

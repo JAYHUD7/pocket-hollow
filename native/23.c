@@ -87,7 +87,6 @@ STATIC_ASSERT(offsetof(SaveGameData, timeEntryCount) == 0x6EC);
 STATIC_ASSERT(offsetof(SaveGameData, timeEntries) == 0x6F0);
 STATIC_ASSERT(sizeof(SaveGameData) == 0xF70);
 
-#define SAVEGAME_OBJECT_POSITION_DIRTY_OFFSET 0x20158
 #define SAVEGAME_LIVE_BUFFER_SIZE             0xf70
 #define SAVEGAME_ACTIVE_SIZE                  0x6ec
 #define SAVEGAME_CURRENT_CHARACTER_OFFSET     0x20
@@ -233,7 +232,9 @@ void saveGame_unsaveObjectPos(GameObject* obj)
         ((SaveGameData*)slot)->positions[0].y = ((SaveGameData*)slot)->positions[1].y;
         ((SaveGameData*)slot)->positions[0].z = ((SaveGameData*)slot)->positions[1].z;
     }
-    *(u32*)(gSaveGameData + SAVEGAME_OBJECT_POSITION_DIRTY_OFFSET) = 0;
+    /* The entries moved down one: the last slot is free. (Was a write at +0x20158, 128 KB past the save data, which
+     * zeroed half a pointer in gObjectTypeList and crashed the game after a pickup.) */
+    ((SaveGameData*)gSaveGameData)->positions[SAVEGAME_OBJECT_POSITION_COUNT - 1].objectId = 0;
 }
 
 void saveGame_saveObjectPos(GameObject* obj)
@@ -768,7 +769,7 @@ void SaveGame_updateTransientMapBits(void)
     {
         if (gTransientMapBits[i].mapId != -1)
         {
-            gTransientMapBits[i].timer--;
+            gTransientMapBits[i].timer -= gFhTickStep;
             if (gTransientMapBits[i].timer <= 0)
             {
                 gTransientMapBits[i].mapId = -1;
@@ -1142,6 +1143,9 @@ int fhQuickSaveWrite(const char* path)
     if (f == NULL) return -2;
     ok = fwrite(file, 1, sizeof(file), f) == sizeof(file);
     ok = (fclose(f) == 0) && ok;
+#ifdef _WIN32
+    if (ok) remove(path); /* rename does not replace an existing file on Windows */
+#endif
     if (!ok || rename(tmp, path) != 0)
     {
         remove(tmp);

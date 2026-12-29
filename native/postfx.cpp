@@ -1,3 +1,5 @@
+#include <atomic>
+#include <algorithm>
 #include "postfx.hpp"
 
 #include "../webgpu/gpu.hpp"
@@ -264,6 +266,11 @@ fn fs_composite(in: VOut) -> @location(0) vec4<f32> {
     lin = lin * mix(shadowTint, highTint, smoothstep(0.03, 0.5, y0));
 
     var mapped = aces(lin * P.exposure);
+    if (P.pad0 > 0.5) {
+        // plain mode (PC extras): the picture is untouched below 0.75; only what bloom pushes above rolls off softly
+        let over = max(lin - vec3(0.75), vec3(0.0));
+        mapped = min(lin, vec3(0.75)) + 0.25 * (vec3(1.0) - exp(-over * 4.0));
+    }
     let y = luma(mapped);
     mapped = max(mix(vec3(y), mapped, P.saturation), vec3(0.0));
 
@@ -345,6 +352,9 @@ struct State {
 };
 
 State g_state;
+
+// PC extras, set live from the settings menu: 0 = off.
+std::atomic<int> g_pcAo{0}, g_pcBloom{0}, g_pcContact{0};
 
 wgpu::RenderPipeline make_pipeline(const wgpu::ShaderModule& module, const wgpu::PipelineLayout& layout,
                                    const char* entry, wgpu::TextureFormat format) {
@@ -549,6 +559,20 @@ void encode(const EncoderTaskContext& ctx, const wgpu::CommandEncoder& cmd, cons
   }
   ensure_targets(fb.size.width, fb.size.height);
   poll_tuning();
+  if (const int ao = g_pcAo.load(), bloom = g_pcBloom.load(), contact = g_pcContact.load(); ao || bloom || contact) {
+    static const float kAo[] = {0.f, 1.0f, 1.6f, 2.3f};
+    static const float kBloom[] = {0.f, 0.35f, 0.7f, 1.1f};
+    auto& p = g_state.values;
+    const float t = p.time;
+    p = Params{};
+    p.time = t;
+    p.aoStrength = kAo[std::clamp(ao, 0, 3)];
+    p.bloom = kBloom[std::clamp(bloom, 0, 3)];
+    p.sunStrength = contact ? 0.4f : 0.f;
+    p.saturation = 1.f;
+    p.contrast = p.black = p.clarity = p.sharpen = p.vignette = p.warmth = 0.f;
+    p.pad[0] = 1.f;
+  }
   g_state.values.time += 1.0f / 60.0f;
   if (payload != nullptr && payloadSize >= sizeof(Payload)) {
     Payload pl;
@@ -588,16 +612,24 @@ bool enabled() {
     const char* v = getenv("FOXHOLLOW_POSTFX");
     cached = (v != nullptr && v[0] == '1') ? 1 : 0;
   }
-  return cached != 0;
+  return cached != 0 || g_pcAo.load() || g_pcBloom.load() || g_pcContact.load();
 }
 } // namespace aurora::gfx::postfx
 
 extern "C" int aurora_fh_remaster_enabled(void) {
-  const char* v = getenv("FOXHOLLOW_REMASTER");
+  // Read once: this is asked on every fog change, and an environment lookup is slow on Windows.
+  static const char* const v = getenv("FOXHOLLOW_REMASTER");
   return (v != nullptr && v[0] == '1') ? 1 : 0;
 }
 
 extern "C" float g_fhPersp[6];
+
+extern "C" void aurora_fh_postfx_pc(int ao, int bloom, int contact) {
+  aurora::gfx::postfx::g_pcAo = ao;
+  aurora::gfx::postfx::g_pcBloom = bloom;
+  aurora::gfx::postfx::g_pcContact = contact;
+}
+extern "C" int aurora_fh_postfx_wanted(void) { return aurora_fh_remaster_enabled() || aurora::gfx::postfx::enabled(); }
 
 extern "C" float g_fhLodBias = 0.0f;
 
@@ -611,6 +643,9 @@ static void fh_poll_sharp() {
       g_fhLodBias = -1.0f;
     }
   }
+#ifdef _WIN32
+  return; // the file below only exists on Android
+#endif
   if ((frame++ % 30) != 0) {
     return;
   }

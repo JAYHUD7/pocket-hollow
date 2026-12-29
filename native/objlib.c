@@ -97,6 +97,71 @@ STATIC_ASSERT(offsetof(ObjHitRegionPlacement, yaw) == 0x20);
 
 extern ObjContactCallbackEntry gObjContactCallbacks[0xC0 / sizeof(ObjContactCallbackEntry)];
 extern u8 gObjectTypeListCount;
+
+#ifdef _WIN32
+/*
+ * Something in the game makes a stray 4-byte write into gObjectTypeList (crash dump 2026-12-28 22:20: the low half of
+ * one entry was zero, and Tricky's warp point search followed it). The list only changes in the three functions below,
+ * so a copy taken there is the truth. Every step of the frame calls fhListStep first: damage found then was done by
+ * the step before, which is logged, and the list is put back before anything reads it.
+ */
+static uintptr_t sFhListCopy[OBJTYPE_LIST_MAX];
+static u8 sFhOffsetsCopy[sizeof(gObjectTypeIndices.offsets)];
+static u8 sFhListCountCopy;
+static const char* sFhListLastStep = "start";
+static int sFhListLastId;
+
+static void fhListCheck(const char* now) {
+    static int logged;
+    int i;
+    if (memcmp(sFhListCopy, gObjectTypeList, sizeof(sFhListCopy)) == 0 &&
+        memcmp(sFhOffsetsCopy, gObjectTypeIndices.offsets, sizeof(sFhOffsetsCopy)) == 0 &&
+        sFhListCountCopy == gObjectTypeListCount) {
+        return;
+    }
+    if (logged < 200) {
+        const char* path = getenv("FOXHOLLOW_LIST_LOG");
+        FILE* f = path != NULL ? fopen(path, "a") : NULL;
+        logged++;
+        if (f != NULL) {
+            fprintf(f, "damaged by step '%s' id 0x%x (seen at '%s') count %d/%d\n", sFhListLastStep, sFhListLastId, now,
+                    gObjectTypeListCount, sFhListCountCopy);
+            for (i = 0; i < OBJTYPE_LIST_MAX; i++) {
+                if (gObjectTypeList[i] != sFhListCopy[i]) {
+                    fprintf(f, "  entry %d: %llx should be %llx\n", i, (unsigned long long)gObjectTypeList[i],
+                            (unsigned long long)sFhListCopy[i]);
+                }
+            }
+            for (i = 0; i < (int)sizeof(sFhOffsetsCopy); i++) {
+                if (gObjectTypeIndices.offsets[i] != sFhOffsetsCopy[i]) {
+                    fprintf(f, "  offset %d: %d should be %d\n", i, gObjectTypeIndices.offsets[i], sFhOffsetsCopy[i]);
+                }
+            }
+            fclose(f);
+        }
+    }
+    memcpy(gObjectTypeList, sFhListCopy, sizeof(sFhListCopy));
+    memcpy(gObjectTypeIndices.offsets, sFhOffsetsCopy, sizeof(sFhOffsetsCopy));
+    gObjectTypeListCount = sFhListCountCopy;
+}
+
+static void fhListSync(void) {
+    memcpy(sFhListCopy, gObjectTypeList, sizeof(sFhListCopy));
+    memcpy(sFhOffsetsCopy, gObjectTypeIndices.offsets, sizeof(sFhOffsetsCopy));
+    sFhListCountCopy = gObjectTypeListCount;
+}
+
+void fhListStep(const char* step, int id) {
+    fhListCheck(step);
+    sFhListLastStep = step;
+    sFhListLastId = id;
+}
+#define FH_LIST_CHECK(now) fhListCheck(now)
+#define FH_LIST_SYNC() fhListSync()
+#else
+#define FH_LIST_CHECK(now) ((void)0)
+#define FH_LIST_SYNC() ((void)0)
+#endif
 extern int gObjContactCallbackCount;
 #define OBJMSG_QUEUE_OFFSET        0xdc
 #define OBJMSG_SEND_INCLUDE_SENDER 0x1
@@ -291,6 +356,7 @@ GameObject* objGetNearestTypeTo(int group, GameObject* obj, float* maxDistance) 
 const f32 gObjLibZero = 0.0f;
 
 GameObject** objGetAllOfType(int group, int* countOut) {
+    FH_LIST_CHECK("get all");
     if (group < 0 || group >= OBJTYPE_COUNT) {
         *countOut = 0;
         return 0x0;
@@ -299,10 +365,99 @@ GameObject** objGetAllOfType(int group, int* countOut) {
     return (GameObject**)(gObjectTypeList + gObjectTypeIndices.offsets[group]);
 }
 
+#ifndef __ANDROID__
+extern void warpstonelift_update(GameObject* obj);
+extern int gFhContactHold;
+/* PC test only: with FOXHOLLOW_PC_TRACE=<file>, log every object's placement and animation 10 times a second of
+ * game time, so runs at different frame rates can be compared by number. */
+/* PC test only ("padtp" command): drop the player on the Warpstone's pad once, then write one line per drawn frame:
+ * what the pad is about to read, the prompt's state and the player's ground contact. */
+int gFhTestPadTp;
+int gFhTestUseItem;
+
+int fhPlayerSurfaceFlags(GameObject* obj);
+extern void objSetPos(GameObject* obj, f32 x, f32 y, f32 z);
+static void fhTracePad(void) {
+    static FILE* out;
+    static int frame;
+    int i, start, count;
+    GameObject** objs;
+    GameObject* pad = NULL;
+    GameObject* player = Obj_GetPlayerObject();
+    if (gFhTestPadTp == 0 || player == NULL) {
+        return;
+    }
+    objs = ObjList_GetObjects(&start, &count);
+    for (i = 0; i < count; i++) {
+        if (objs[i] != NULL && objs[i]->anim.dll != NULL && (*objs[i]->anim.dll)->getExtraSize != NULL &&
+            (void*)(*objs[i]->anim.dll)->update == (void*)warpstonelift_update) {
+            pad = objs[i];
+        }
+    }
+    if (pad == NULL) {
+        return;
+    }
+    if (gFhTestPadTp <= 180) { /* hold for 3 s so the ground around the pad is loaded */
+        gFhTestPadTp += gFhTickStep;
+        objSetPos(player, pad->anim.worldPosX, pad->anim.worldPosY + 60.0f, pad->anim.worldPosZ);
+    }
+    if (out == NULL) {
+        char p[512];
+        snprintf(p, sizeof(p), "%s.pad", getenv("FOXHOLLOW_PC_TRACE"));
+        out = fopen(p, "w");
+        if (out == NULL) {
+            return;
+        }
+    }
+    fprintf(out, "%d %d %d %d %02x %d %.4f %.4f %d %.1f %02x\n", frame++, gFhContactHold, (int)gFhTickStep,
+            pad->anim.hitboxTransformState->contactObjectCount, (u8)pad->anim.resetHitboxFlags,
+            *(u8*)pad->extra, player->anim.worldPosY, player->anim.velocityY, player->anim.parent != NULL,
+            sqrtf((player->anim.worldPosX - pad->anim.worldPosX) * (player->anim.worldPosX - pad->anim.worldPosX) +
+                  (player->anim.worldPosZ - pad->anim.worldPosZ) * (player->anim.worldPosZ - pad->anim.worldPosZ)),
+            (u8)fhPlayerSurfaceFlags(player));
+    fflush(out);
+}
+static void fhTraceObjects(void) {
+    static FILE* out;
+    static int init, ticks, next;
+    int i, start, count;
+    GameObject** objs;
+    if (init == 0) {
+        const char* path = getenv("FOXHOLLOW_PC_TRACE");
+        init = 1;
+        if (path != NULL && path[0] != 0) {
+            out = fopen(path, "w");
+        }
+    }
+    if (out == NULL) {
+        return;
+    }
+    fhTracePad();
+    ticks += framesThisStep;
+    if (ticks < next) {
+        return;
+    }
+    next = ticks - ticks % 6 + 6;
+    objs = ObjList_GetObjects(&start, &count);
+    for (i = 0; i < count; i++) {
+        GameObject* o = objs[i];
+        if (o != NULL) {
+            fprintf(out, "%d %d %x %.3f %.3f %.3f %d %d %d %d %.4f %d\n", ticks, i, (unsigned)o->anim.romDefNo,
+                    o->anim.worldPosX, o->anim.worldPosY, o->anim.worldPosZ, o->anim.rotX, o->anim.rotY, o->anim.rotZ,
+                    o->anim.currentMove, o->anim.currentMoveProgress, o->anim.alpha);
+        }
+    }
+    fflush(out);
+}
+#endif
+
 void fhDumpNearbyObjects(void) {
     static int init, enabled, tick;
     int g, i, count;
     GameObject* player;
+#ifndef __ANDROID__
+    fhTraceObjects();
+#endif
     if (init == 0) {
         const char* e = getenv("FOXHOLLOW_DUMP_NEAR");
         enabled = (e != NULL && e[0] != '0');
@@ -311,7 +466,7 @@ void fhDumpNearbyObjects(void) {
     if (enabled == 0) {
         return;
     }
-    if ((tick++ % 120) != 0) {
+    if (!FH_TICK() || (tick++ % 120) != 0) {
         return;
     }
     player = Obj_GetPlayerObject();
@@ -354,6 +509,7 @@ void objFreeObjectType(GameObject* obj, int group) {
     if ((group < 0) || (group >= OBJTYPE_COUNT)) {
         return;
     }
+    FH_LIST_CHECK("remove");
     offset = gObjectTypeIndices.offsets;
     index = offset[group];
     offset += group;
@@ -380,6 +536,7 @@ void objFreeObjectType(GameObject* obj, int group) {
         offset++;
         group++;
     }
+    FH_LIST_SYNC();
 }
 
 int objGetObjectType(GameObject* obj) {
@@ -418,6 +575,7 @@ void objAddObjectType(GameObject* obj, int group) {
         OSReport(sObjAddObjectTypeReachedMaxTypes);
         return;
     }
+    FH_LIST_CHECK("add");
     offset = gObjectTypeIndices.offsets;
     insertIndex = offset[group];
     offset += group;
@@ -446,11 +604,13 @@ void objAddObjectType(GameObject* obj, int group) {
         offset++;
         group++;
     }
+    FH_LIST_SYNC();
 }
 
 void objTypeInit(void) {
     memset(gObjectTypeIndices.offsets, 0, sizeof(gObjectTypeIndices.offsets));
     gObjectTypeListCount = 0;
+    FH_LIST_SYNC();
     return;
 }
 

@@ -31,6 +31,41 @@
 #include "system_info.hpp"
 #include "tracy/Tracy.hpp"
 
+#ifndef __ANDROID__
+#include <atomic>
+#include <cstdio>
+#include <mutex>
+#include <string>
+#include <vector>
+// Photo capture (PC): aurora_fh_capture(path) saves the next presented frame, without the ImGui layer, as a PNG.
+// aurora_fh_capture_state(): 0 idle, 1 waiting, 2 saved, -1 failed (reading 2 / -1 resets it to 0).
+namespace {
+std::mutex g_fhCapMutex;
+std::string g_fhCapPath;
+std::atomic<int> g_fhCapState{0};
+wgpu::Buffer g_fhCapBuffer;
+using FhCapWriter = int (*)(const char* path, const unsigned char* px, unsigned w, unsigned h, unsigned stride, int bgra);
+std::atomic<FhCapWriter> g_fhCapWriter{nullptr};
+} // namespace
+// The writer turns the pixels into a file (it lives in the game, which has zlib); it runs on the render thread.
+extern "C" void aurora_fh_capture_writer(int (*writer)(const char*, const unsigned char*, unsigned, unsigned, unsigned, int)) {
+  g_fhCapWriter.store(writer);
+}
+extern "C" void aurora_fh_capture(const char* path) {
+  std::lock_guard lock{g_fhCapMutex};
+  g_fhCapPath = path ? path : "";
+  g_fhCapState.store(g_fhCapPath.empty() ? 0 : 1);
+}
+extern "C" int aurora_fh_capture_state(void) {
+  int s = g_fhCapState.load();
+  if (s == 2 || s == -1) g_fhCapState.compare_exchange_strong(s, 0);
+  return s;
+}
+#endif
+
+#ifdef _WIN32
+extern "C" void fhPcSpikePresent(int at);
+#endif
 namespace aurora {
 AuroraConfig g_config;
 uint32_t g_sdlCustomEventsStart;
@@ -351,8 +386,67 @@ void end_frame() noexcept {
                             webgpu::g_graphicsConfig.surfaceConfiguration.height);
         pass.SetViewport(0.f, 0.f, static_cast<float>(webgpu::g_graphicsConfig.surfaceConfiguration.width),
                          static_cast<float>(webgpu::g_graphicsConfig.surfaceConfiguration.height), 0.f, 1.f);
+#ifndef __ANDROID__
+        std::string fhCapPath;
+        if (g_fhCapState.load() == 1) {
+          std::lock_guard lock{g_fhCapMutex};
+          fhCapPath.swap(g_fhCapPath);
+        }
+        if (fhCapPath.empty()) {
+          imgui::render(pass, imguiDrawData);
+        }
+        pass.End();
+        if (!fhCapPath.empty()) {
+          const uint32_t surfW = webgpu::g_graphicsConfig.surfaceConfiguration.width;
+          const uint32_t surfH = webgpu::g_graphicsConfig.surfaceConfiguration.height;
+          uint32_t cx = static_cast<uint32_t>(std::max(0.f, std::floor(viewport.left)));
+          uint32_t cy = static_cast<uint32_t>(std::max(0.f, std::floor(viewport.top)));
+          uint32_t cw = static_cast<uint32_t>(std::max(0.f, std::floor(viewport.width)));
+          uint32_t ch = static_cast<uint32_t>(std::max(0.f, std::floor(viewport.height)));
+          if (cx >= surfW || cy >= surfH) cx = cy = 0;
+          cw = std::min(cw, surfW - cx);
+          ch = std::min(ch, surfH - cy);
+          if (cw == 0 || ch == 0) {
+            g_fhCapState.store(-1);
+          } else {
+            const uint32_t stride = (cw * 4 + 255u) & ~255u;
+            const uint64_t byteSize = static_cast<uint64_t>(stride) * ch;
+            const wgpu::BufferDescriptor bufferDescriptor{
+                .label = "Photo capture readback",
+                .usage = wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead,
+                .size = byteSize,
+            };
+            g_fhCapBuffer = g_device.CreateBuffer(&bufferDescriptor);
+            const wgpu::TexelCopyTextureInfo src{.texture = currentTexture, .origin = {cx, cy, 0}};
+            const wgpu::TexelCopyBufferInfo dst{
+                .layout = {.offset = 0, .bytesPerRow = stride, .rowsPerImage = ch},
+                .buffer = g_fhCapBuffer,
+            };
+            const wgpu::Extent3D extent{cw, ch, 1};
+            encoder.CopyTextureToBuffer(&src, &dst, &extent);
+            const auto format = webgpu::g_graphicsConfig.surfaceConfiguration.format;
+            const bool bgra = format == wgpu::TextureFormat::BGRA8Unorm || format == wgpu::TextureFormat::BGRA8UnormSrgb;
+            afterSubmitCallbacks.emplace_back([path = std::move(fhCapPath), cw, ch, stride, byteSize, bgra] {
+              g_fhCapBuffer.MapAsync(wgpu::MapMode::Read, 0, byteSize, wgpu::CallbackMode::AllowSpontaneous,
+                                     [path, cw, ch, stride, byteSize, bgra](wgpu::MapAsyncStatus status, wgpu::StringView) {
+                                       bool ok = false;
+                                       if (status == wgpu::MapAsyncStatus::Success) {
+                                         const auto* px =
+                                             static_cast<const uint8_t*>(g_fhCapBuffer.GetConstMappedRange(0, byteSize));
+                                         const auto writer = g_fhCapWriter.load();
+                                         ok = px != nullptr && writer != nullptr && writer(path.c_str(), px, cw, ch, stride, bgra ? 1 : 0) != 0;
+                                         g_fhCapBuffer.Unmap();
+                                       }
+                                       g_fhCapBuffer = {};
+                                       g_fhCapState.store(ok ? 2 : -1);
+                                     });
+            });
+          }
+        }
+#else
         imgui::render(pass, imguiDrawData);
         pass.End();
+#endif
       }
     } else {
       Log.info("Skipping present; window not presentable");
@@ -368,6 +462,10 @@ void end_frame() noexcept {
     if (canPresent && g_surface) {
       ZoneScopedN("Present");
       wgpu::ConvertibleStatus status = wgpu::Status::Error;
+#ifdef _WIN32
+      gfx::before_present();
+      fhPcSpikePresent(0); // test runs only
+#endif
       {
         window::SurfaceLock surfaceLock;
         if (window::is_presentable()) {

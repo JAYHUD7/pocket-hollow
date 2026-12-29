@@ -15,6 +15,7 @@
  * the object's expgfx source.
  */
 #include "main/dll/expgfx_interface.h"
+#include "main/frame_timing.h"
 #include "main/dll/dll_021B.h"
 #include "main/gamebits.h"
 
@@ -58,7 +59,7 @@ void dll_21B_update(GameObject* obj)
     {
         if (DLL_21B_BIT_SET(state->driveGameBit) && obj->anim.localPosZ > setup->base.posZ - 60.0f)
         {
-            obj->anim.localPosZ -= 0.4f;
+            obj->anim.localPosZ -= 0.4f * FH_FRAME_SCALE();
             if (DLL_21B_BIT_SET(DLL_21B_ENABLE_BIT_A) && DLL_21B_BIT_SET(DLL_21B_ENABLE_BIT_B))
             {
                 mainSetBits(DLL_21B_MOVING_BIT, 1);
@@ -80,7 +81,7 @@ void dll_21B_update(GameObject* obj)
         }
         if (DLL_21B_BIT_CLEAR(state->driveGameBit) && obj->anim.localPosZ < setup->base.posZ)
         {
-            obj->anim.localPosZ += 0.4f;
+            obj->anim.localPosZ += 0.4f * FH_FRAME_SCALE();
             if (DLL_21B_BIT_SET(DLL_21B_ENABLE_BIT_A) && DLL_21B_BIT_SET(DLL_21B_ENABLE_BIT_B))
             {
                 mainSetBits(DLL_21B_MOVING_BIT, 1);
@@ -100,7 +101,7 @@ void dll_21B_update(GameObject* obj)
     {
         if (DLL_21B_BIT_SET(state->driveGameBit) && obj->anim.localPosZ < 60.0f + setup->base.posZ)
         {
-            obj->anim.localPosZ += 0.4f;
+            obj->anim.localPosZ += 0.4f * FH_FRAME_SCALE();
             if (DLL_21B_BIT_SET(DLL_21B_ENABLE_BIT_A) && DLL_21B_BIT_SET(DLL_21B_ENABLE_BIT_B))
             {
                 mainSetBits(DLL_21B_MOVING_BIT, 1);
@@ -122,7 +123,7 @@ void dll_21B_update(GameObject* obj)
         }
         if (DLL_21B_BIT_CLEAR(state->driveGameBit) && obj->anim.localPosZ > setup->base.posZ)
         {
-            obj->anim.localPosZ -= 0.4f;
+            obj->anim.localPosZ -= 0.4f * FH_FRAME_SCALE();
             if (DLL_21B_BIT_SET(DLL_21B_ENABLE_BIT_A) && DLL_21B_BIT_SET(DLL_21B_ENABLE_BIT_B))
             {
                 mainSetBits(DLL_21B_MOVING_BIT, 1);

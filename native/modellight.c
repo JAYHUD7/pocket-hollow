@@ -394,7 +394,7 @@ void modelLightStruct_updateGlowAlpha(ModelLightStruct* light)
     {
         return;
     }
-    newAlpha = light->glowAlpha + light->glowAlphaStep;
+    newAlpha = light->glowAlpha + FH_ISTEP(light->glowAlphaStep);
     if (newAlpha < 0)
     {
         newAlpha = 0;
@@ -1383,7 +1383,7 @@ void updateLights(void)
         fadeState = light->activeState;
         if (fadeState == 1)
         {
-            light->activeIntensity += light->activeIntensityStep;
+            light->activeIntensity += light->activeIntensityStep * FH_FRAME_SCALE();
             if (light->activeIntensity >= 1.0f)
             {
                 light->activeIntensity = 1.0f;
@@ -1392,7 +1392,7 @@ void updateLights(void)
         }
         else if (fadeState == 3)
         {
-            light->activeIntensity += light->activeIntensityStep;
+            light->activeIntensity += light->activeIntensityStep * FH_FRAME_SCALE();
             if (light->activeIntensity <= 0.1f)
             {
                 light->activeIntensity = 0.1f;

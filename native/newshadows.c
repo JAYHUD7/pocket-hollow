@@ -704,6 +704,7 @@ void renderShadows(int unused0, int unused1, int unused2)
                 w = 0x40;
                 orthoHalf = 0.5f;
             }
+            { extern int fhConfigShadowHigh(void); if (fhConfigShadowHigh()) { w = 0x100; orthoHalf = 0.5f; } }
             if ((u8)texIdx == 0)
                 screenW = w << 1;
             else
@@ -722,9 +723,9 @@ void renderShadows(int unused0, int unused1, int unused2)
                 if (dot < 1.0f && dot > -1.0f)
                 {
                     f32 mag;
-                    proj.x = 0.9f * dot24.x + 0.1f * vA.x;
-                    proj.y = 0.9f * dot24.y + 0.1f * vA.y;
-                    proj.z = 0.9f * dot24.z + 0.1f * vA.z;
+                    proj.x = FH_DAMP_SMOOTH(0.9f) * dot24.x + FH_LERP_K(0.1f) * vA.x;
+                    proj.y = FH_DAMP_SMOOTH(0.9f) * dot24.y + FH_LERP_K(0.1f) * vA.y;
+                    proj.z = FH_DAMP_SMOOTH(0.9f) * dot24.z + FH_LERP_K(0.1f) * vA.z;
                     mag = PSVECMag(&proj);
                     if (mag > 0.0f)
                     {
@@ -1757,6 +1758,9 @@ void allocLotsOfTextures(void)
             size = 0x80;
         else
             size = 0x40;
+#ifndef __ANDROID__
+        size = 0x100; /* PC: every shadow slot can hold a full-size shadow (Shadow Quality: High) */
+#endif
         renderTargets[i] = textureAlloc(size, size, 0, 0, 0, 0, 0, 1, 1);
         memset(renderTargets[i] + 1, 0, renderTargets[i]->dataSize);
         DCFlushRange(renderTargets[i] + 1, renderTargets[i]->dataSize);

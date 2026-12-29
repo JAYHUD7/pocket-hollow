@@ -150,7 +150,7 @@ int DFP_LevelControl_animCallback(GameObject* obj) {
     GameObject* player = Obj_GetPlayerObject();
 
     if (state->zappedTimer > 0) {
-        state->zappedTimer -= timeDelta;
+        state->zappedTimer -= FH_ISTEPF(1.0f);
         playerSetPendingBoneEffect(player, 0x51e);
     }
 
@@ -206,7 +206,7 @@ void DFP_LevelControl_update(GameObject* obj) {
     switch ((*gMapEventInterface)->getMapAct(obj->anim.mapEventSlot)) {
     case 1:
         if (gDFPLevelControlAct1Timer != 0) {
-            gDFPLevelControlAct1Timer -= timeDelta;
+            gDFPLevelControlAct1Timer -= FH_ISTEPF(1.0f);
             if (gDFPLevelControlAct1Timer <= 0) {
                 gDFPLevelControlAct1Timer = 0;
             }

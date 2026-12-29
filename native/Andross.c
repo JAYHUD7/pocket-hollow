@@ -356,7 +356,7 @@ static void andross_updateDistortion(GameObject* obj, AndrossState* state, f32 p
         radius = 200.0f;
     }
 
-    gAndrossDistortPhase += gAndrossDistortPhaseStep;
+    gAndrossDistortPhase += gAndrossDistortPhaseStep * FH_FRAME_SCALE();
     if (gAndrossDistortPhase > ANDROSS_DISTORT_PHASE_WRAP) {
         gAndrossDistortPhase -= ANDROSS_DISTORT_PHASE_WRAP;
     }
@@ -442,8 +442,8 @@ static inline void andross_updateSway(AndrossState* state, f32 maxOffsetX, f32 m
     f32 offsetY;
     f32 phase;
 
-    gAndrossSwayPhaseX += gAndrossSwayPhaseStepX;
-    gAndrossSwayPhaseY += gAndrossSwayPhaseStepY;
+    gAndrossSwayPhaseX += FH_ISTEP(gAndrossSwayPhaseStepX);
+    gAndrossSwayPhaseY += FH_ISTEP(gAndrossSwayPhaseStepY);
     offsetX = state->arwingObj->anim.localPosX - state->homePosX;
     offsetY = state->arwingObj->anim.localPosY - state->homePosY;
     offsetX = ANDROSS_CLAMP(offsetX, -maxOffsetX, maxOffsetX);
@@ -460,8 +460,8 @@ static inline void andross_centerOnHomePosition(AndrossState* state) {
     f32 offsetY;
     f32 phase;
 
-    gAndrossSwayPhaseX += gAndrossSwayPhaseStepX;
-    gAndrossSwayPhaseY += gAndrossSwayPhaseStepY;
+    gAndrossSwayPhaseX += FH_ISTEP(gAndrossSwayPhaseStepX);
+    gAndrossSwayPhaseY += FH_ISTEP(gAndrossSwayPhaseStepY);
     {
         f32 deltaX = state->arwingObj->anim.localPosX - state->homePosX;
         f32 deltaY = state->arwingObj->anim.localPosY - state->homePosY;
@@ -517,7 +517,7 @@ static inline int andross_areAllPartsDestroyed(AndrossState* state) {
 
 void andross_updateBombCollector(GameObject* obj, AndrossState* state) {
     if (state->bombCollector != NULL) {
-        state->bombCollector->anim.localPosZ -= 3.0f;
+        state->bombCollector->anim.localPosZ -= 3.0f * FH_FRAME_SCALE();
         state->bombCollectorLifetime -= framesThisStep;
         if (state->bombCollectorLifetime < 0) {
             arwbombcoll_setLifetime(state->bombCollector, 5);
@@ -595,7 +595,7 @@ void andross_update(GameObject* boss) {
     Vec3f thrustBArg;
     Vec3f thrustAArg;
     if (state->startupDelay != 0) {
-        state->startupDelay -= 1;
+        state->startupDelay -= gFhTickStep;
         return;
     }
     if (state->leftHandObj == NULL) {
@@ -1029,7 +1029,7 @@ void andross_update(GameObject* boss) {
         } else {
             distortionRadius = 200.0f;
         }
-        gAndrossDistortPhase += gAndrossDistortPhaseStep;
+        gAndrossDistortPhase += gAndrossDistortPhaseStep * FH_FRAME_SCALE();
         if (gAndrossDistortPhase > ANDROSS_DISTORT_PHASE_WRAP) {
             gAndrossDistortPhase -= ANDROSS_DISTORT_PHASE_WRAP;
         }
@@ -1049,7 +1049,7 @@ void andross_update(GameObject* boss) {
         } else {
             distortionRadius = 200.0f;
         }
-        gAndrossDistortPhase += gAndrossDistortPhaseStep;
+        gAndrossDistortPhase += gAndrossDistortPhaseStep * FH_FRAME_SCALE();
         if (gAndrossDistortPhase > ANDROSS_DISTORT_PHASE_WRAP) {
             gAndrossDistortPhase -= ANDROSS_DISTORT_PHASE_WRAP;
         }
@@ -1079,7 +1079,7 @@ void andross_update(GameObject* boss) {
             mainSetBits(GAMEBIT_AndrossRelated0010, 0);
             state->actionState = 0x1a;
             gAndrossDistortPhase = gAndrossDistortPhaseReset;
-            gAndrossDistortPhase += gAndrossDistortPhaseStep;
+            gAndrossDistortPhase += gAndrossDistortPhaseStep * FH_FRAME_SCALE();
             if (gAndrossDistortPhase > ANDROSS_DISTORT_PHASE_WRAP) {
                 gAndrossDistortPhase -= ANDROSS_DISTORT_PHASE_WRAP;
             }
@@ -1101,7 +1101,7 @@ void andross_update(GameObject* boss) {
         } else {
             distortionRadius = 200.0f;
         }
-        gAndrossDistortPhase += gAndrossDistortPhaseStep;
+        gAndrossDistortPhase += gAndrossDistortPhaseStep * FH_FRAME_SCALE();
         if (gAndrossDistortPhase > ANDROSS_DISTORT_PHASE_WRAP) {
             gAndrossDistortPhase -= ANDROSS_DISTORT_PHASE_WRAP;
         }
@@ -1127,7 +1127,7 @@ void andross_update(GameObject* boss) {
             if (targetReached != 0) {
                 state->actionState = 0xf;
                 gAndrossDistortPhase = gAndrossDistortPhaseReset;
-                gAndrossDistortPhase += gAndrossDistortPhaseStep;
+                gAndrossDistortPhase += gAndrossDistortPhaseStep * FH_FRAME_SCALE();
                 if (gAndrossDistortPhase > ANDROSS_DISTORT_PHASE_WRAP) {
                     gAndrossDistortPhase -= ANDROSS_DISTORT_PHASE_WRAP;
                 }
@@ -1148,7 +1148,7 @@ void andross_update(GameObject* boss) {
                 state->actionState = 0xf;
             }
             gAndrossDistortPhase = gAndrossDistortPhaseReset;
-            gAndrossDistortPhase += gAndrossDistortPhaseStep;
+            gAndrossDistortPhase += gAndrossDistortPhaseStep * FH_FRAME_SCALE();
             if (gAndrossDistortPhase > ANDROSS_DISTORT_PHASE_WRAP) {
                 gAndrossDistortPhase -= ANDROSS_DISTORT_PHASE_WRAP;
             }
@@ -1161,7 +1161,7 @@ void andross_update(GameObject* boss) {
                 state->arwingObj->anim.localPosZ = state->cachedPosZ;
                 state->velocity.z = 0.0f;
                 gAndrossDistortPhase = gAndrossDistortPhaseReset;
-                gAndrossDistortPhase += gAndrossDistortPhaseStep;
+                gAndrossDistortPhase += gAndrossDistortPhaseStep * FH_FRAME_SCALE();
                 if (gAndrossDistortPhase > ANDROSS_DISTORT_PHASE_WRAP) {
                     gAndrossDistortPhase -= ANDROSS_DISTORT_PHASE_WRAP;
                 }
@@ -1174,7 +1174,7 @@ void andross_update(GameObject* boss) {
         if (state->actionTimer < 0) {
             state->actionState = 0xf;
             gAndrossDistortPhase = gAndrossDistortPhaseReset;
-            gAndrossDistortPhase += gAndrossDistortPhaseStep;
+            gAndrossDistortPhase += gAndrossDistortPhaseStep * FH_FRAME_SCALE();
             if (gAndrossDistortPhase > ANDROSS_DISTORT_PHASE_WRAP) {
                 gAndrossDistortPhase -= ANDROSS_DISTORT_PHASE_WRAP;
             }
@@ -1229,7 +1229,7 @@ void andross_update(GameObject* boss) {
                 mainSetBits(GAMEBIT_AndrossRelated000E, 1);
             }
         }
-        state->fadeAlpha -= 0.05f;
+        state->fadeAlpha -= 0.05f * FH_FRAME_SCALE();
         state->fadeAlpha = (0.0f > state->fadeAlpha) ? 0.0f : state->fadeAlpha;
         andross_setModelAlpha(Obj_GetActiveModel(boss)->file, state->fadeAlpha);
         if ((state->fightPhase == 5) && (state->actionToggle == 0)) {
@@ -1331,7 +1331,7 @@ void andross_update(GameObject* boss) {
         state->targetPosX = state->homePosX;
         state->targetPosY = state->homePosY;
         state->targetPosZ = state->homePosZ;
-        if ((mainGetBit(GAMEBIT_AndrossRelated0010) != 0) && (state->actionTimer-- == 0)) {
+        if ((mainGetBit(GAMEBIT_AndrossRelated0010) != 0) && (FH_TICK() && state->actionTimer-- == 0)) {
             mainSetBits(GAMEBIT_AndrossRelated0010, 0);
             state->actionPending = 1;
         }
@@ -1351,12 +1351,12 @@ void andross_update(GameObject* boss) {
             state->springStiffness = 0.01f;
             state->springDamping = 0.93f;
         }
-        state->fadeAlpha += 0.05f;
+        state->fadeAlpha += 0.05f * FH_FRAME_SCALE();
         state->fadeAlpha = (0.8f < state->fadeAlpha) ? 0.8f : state->fadeAlpha;
         andross_updateHitCue(state);
         state->actionTimer -= framesThisStep;
         if (state->actionTimer < 0) {
-            state->durationTimer -= 1.0f;
+            state->durationTimer -= (f32)gFhTickStep;
             if (state->durationTimer < 0.0f) {
                 state->actionToggle++;
                 if (state->actionToggle > 3) {
@@ -1568,15 +1568,15 @@ void andross_update(GameObject* boss) {
         f32 camActionParam = -180.0f + state->camOffsetAccum;
         (*gCameraInterface)->releaseAction(&camActionParam, 4);
     }
-    boss->anim.velocityX += state->springStiffness * (state->targetPosX - boss->anim.localPosX);
-    boss->anim.velocityY += state->springStiffness * (state->targetPosY - boss->anim.localPosY);
-    boss->anim.velocityZ += state->springStiffness * (state->targetPosZ - boss->anim.localPosZ);
-    boss->anim.velocityX *= state->springDamping;
-    boss->anim.velocityY *= state->springDamping;
-    boss->anim.velocityZ *= state->springDamping;
-    boss->anim.localPosX += boss->anim.velocityX;
-    boss->anim.localPosY += boss->anim.velocityY;
-    boss->anim.localPosZ += boss->anim.velocityZ;
+    boss->anim.velocityX += state->springStiffness * FH_FRAME_SCALE() * (state->targetPosX - boss->anim.localPosX);
+    boss->anim.velocityY += state->springStiffness * FH_FRAME_SCALE() * (state->targetPosY - boss->anim.localPosY);
+    boss->anim.velocityZ += state->springStiffness * FH_FRAME_SCALE() * (state->targetPosZ - boss->anim.localPosZ);
+    boss->anim.velocityX *= FH_DAMP_SMOOTH(state->springDamping);
+    boss->anim.velocityY *= FH_DAMP_SMOOTH(state->springDamping);
+    boss->anim.velocityZ *= FH_DAMP_SMOOTH(state->springDamping);
+    boss->anim.localPosX += boss->anim.velocityX * FH_FRAME_SCALE();
+    boss->anim.localPosY += boss->anim.velocityY * FH_FRAME_SCALE();
+    boss->anim.localPosZ += boss->anim.velocityZ * FH_FRAME_SCALE();
 
     if (state->velocity.z == 0.0f) {
         if (state->arwingFlightActive != 0) {
@@ -1588,6 +1588,9 @@ void andross_update(GameObject* boss) {
 
     if (state->arwingObj->pendingParentObj == NULL) {
         Vec3f velocity = state->velocity;
+        velocity.x *= FH_FRAME_SCALE(); /* added to the ship once per drawn frame */
+        velocity.y *= FH_FRAME_SCALE();
+        velocity.z *= FH_FRAME_SCALE();
         arwarwing_addVelocity(state->arwingObj, &velocity);
     }
 
@@ -1601,17 +1604,17 @@ void andross_update(GameObject* boss) {
     }
 
     state->rotXSpeed +=
-        (rotationError / gAndrossRotationTargetDivisor - state->rotXSpeed) / gAndrossRotationSmoothingDivisor;
+        (rotationError / gAndrossRotationTargetDivisor - state->rotXSpeed) / gAndrossRotationSmoothingDivisor * (f32)gFhTickStep;
     state->rotYSpeed +=
-        (-boss->anim.rotY / gAndrossRotationTargetDivisor - state->rotYSpeed) / gAndrossRotationSmoothingDivisor;
-    boss->anim.rotX += state->rotXSpeed;
-    boss->anim.rotY += state->rotYSpeed;
+        (-boss->anim.rotY / gAndrossRotationTargetDivisor - state->rotYSpeed) / gAndrossRotationSmoothingDivisor * (f32)gFhTickStep;
+    boss->anim.rotX += FH_ISTEP(state->rotXSpeed);
+    boss->anim.rotY += FH_ISTEP(state->rotYSpeed);
 
     ObjAnim_AdvanceCurrentMove(boss, state->animSpeed, timeDelta, 0);
     andross_processPartHits(boss, state);
     andross_updateBombCollector(boss, state);
     if (state->silverRing != NULL) {
-        state->silverRing->anim.localPosZ -= 3.0f;
+        state->silverRing->anim.localPosZ -= 3.0f * FH_FRAME_SCALE();
         state->silverRingLifetime -= framesThisStep;
         if (state->silverRingLifetime < 0) {
             Obj_FreeObject(state->silverRing);

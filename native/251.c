@@ -188,7 +188,7 @@ void PressureSwitchFB_update(GameObject* obj) {
         obj->anim.resetHitboxFlags |= INTERACT_FLAG_DISABLED;
     }
     if ((enableGameBit == PRESSURESWITCHFB_NO_GAME_BIT) || (mainGetBit(enableGameBit) != 0)) {
-        if (--state->contactTimer < 0) {
+        if ((state->contactTimer -= gFhTickStep) < 0) {
             state->contactTimer = 0;
         }
         searchRadius = PRESSURESWITCHFB_TARGET_SEARCH_RADIUS;

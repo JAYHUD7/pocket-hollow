@@ -72,7 +72,7 @@ __attribute__((noinline)) void CameraModeForceBehind_update(CameraObject* camera
     if (yaw < -0x8000) {
         yaw = yaw + 0xffff;
     }
-    camera->anim.rotX = (f32)(s32)camera->anim.rotX + interpolate((f32)yaw, gCamForceBehindEaseRate[0], timeDelta);
+    camera->anim.rotX = (f32)(s32)camera->anim.rotX + FH_ISTEP_FRAC(interpolate((f32)yaw, gCamForceBehindEaseRate[0], timeDelta));
 
     pitch = (s16)(pitch - (u16)camera->anim.rotY);
     if (pitch > 0x8000) {
@@ -81,7 +81,7 @@ __attribute__((noinline)) void CameraModeForceBehind_update(CameraObject* camera
     if (pitch < -0x8000) {
         pitch = pitch + 0xffff;
     }
-    camera->anim.rotY = (f32)(s32)camera->anim.rotY + interpolate((f32)pitch, gCamForceBehindEaseRate[0], timeDelta);
+    camera->anim.rotY = (f32)(s32)camera->anim.rotY + FH_ISTEP_FRAC(interpolate((f32)pitch, gCamForceBehindEaseRate[0], timeDelta));
 
     yawX = mathSinf(3.1415927f * (f32)(s32)(camera->anim.rotX - 0x4000) / 32768.0f);
     yawZ = mathCosf(3.1415927f * (f32)(s32)(camera->anim.rotX - 0x4000) / 32768.0f);

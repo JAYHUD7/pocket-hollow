@@ -1,3 +1,4 @@
+#include "main/objtype.h"
 #include "main/dll/partfx_interface.h"
 #include "dolphin/os.h"
 #include "main/audio/stream.h"
@@ -338,6 +339,29 @@ void checkReset(void)
         return;
     }
     gVideoRetracePending = 0;
+#ifdef _WIN32
+    /* PC: the console reset (hold B + X + Start, or the memory card screen's reset choice) would close the program
+     * without a word. It is ignored: only quitting or closing the window ends the game. */
+    {
+        extern void fhPcNote(const char* what, int stack);
+        static u8 sHeld;
+        const u32 combo = PAD_BUTTON_B | PAD_BUTTON_X | PAD_BUTTON_START;
+        const u8 held = (getNewInputs(0) & combo) == combo;
+        if (held && !sHeld)
+        {
+            fhPcNote("reset buttons (B + X + Start) held: ignored", 0);
+        }
+        sHeld = held;
+        gGameLoopResetHoldTimer = 0.0f;
+        shouldResetNextFrame = 0;
+        if (gameState >= GAME_STATE_RESETPRESSED)
+        {
+            fhPcNote("reset requested by the game: ignored", 1);
+            gameState = GAME_STATE_RUNNING;
+        }
+        return;
+    }
+#endif
     switch (gameState)
     {
     case GAME_STATE_BOOTING:
@@ -356,12 +380,12 @@ void checkReset(void)
             pressed = 0;
             if (gGameLoopResetComboDebounce != 0)
             {
-                gGameLoopResetComboDebounce--;
+                gGameLoopResetComboDebounce -= gFhTickStep;
             }
         }
         if (pressed != 0 && gGameLoopResetComboDebounce == 0)
         {
-            gGameLoopResetHoldTimer += 1.0f;
+            gGameLoopResetHoldTimer += (f32)gFhTickStep;
             if (gGameLoopResetHoldTimer >= 3e+01f)
             {
                 gameState = GAME_STATE_RESETPRESSED;
@@ -395,7 +419,7 @@ void checkReset(void)
         gGameLoopResetFadeOutTimer = 3e+01f;
         break;
     case GAME_STATE_RESETFADEOUT:
-        t = gGameLoopResetFadeOutTimer - 1.0f;
+        t = gGameLoopResetFadeOutTimer - 1.0f * FH_FRAME_SCALE();
         gGameLoopResetFadeOutTimer = t;
         if (t <= 0.0f)
         {
@@ -629,6 +653,7 @@ static void gameUpdate(void)
 {
     /* Photo mode: the world is held with the game's own time stop and drawn from a free camera, without the HUD. */
     const int photo = fhPhotoFrame();
+    FH_LIST_STEP("text and ui start", 0);
     Obj_GetPlayerObject();
     gGameLoopMusicRequestCount = 0;
     mainLoopDoGameText();
@@ -647,6 +672,7 @@ static void gameUpdate(void)
         PlayerTrailRecord* rec;
         int trailTime;
 
+        FH_LIST_STEP("environment", 0);
         updateEnvironment(0);
         (*gMapEventInterface)->updateTimes();
         player = Obj_GetPlayerObject();
@@ -660,7 +686,7 @@ static void gameUpdate(void)
             rec->posY = player->anim.localPosY;
             rec->posZ = player->anim.localPosZ;
             rec->time = trailTime;
-            gGameLoopPlayerTrailIndex = idx + 1;
+            gGameLoopPlayerTrailIndex = idx + gFhTickStep;
             if (gGameLoopPlayerTrailIndex >= 0x3c)
             {
                 gGameLoopPlayerTrailIndex = 0;
@@ -671,26 +697,32 @@ static void gameUpdate(void)
     {
         waterFxUpdate(timeDelta);
     }
+    FH_LIST_STEP("ui end", 0);
     uiDll_runFrameEndAndLoadNext();
+    FH_LIST_STEP("track", 0);
     trackIntersect();
     mapUpdateCameraPosByTransformSpace();
     if (photo)
     {
         Camera_UpdateViewMatrices();
     }
+    FH_LIST_STEP("map loads", 0);
     doPendingMapLoads();
+    FH_LIST_STEP("after map loads", 0);
     Obj_ApplyPendingParentLinks();
     (*gCheckpointInterface)->onGameLoop();
     resetSomeGxFlags();
     if (screenBlankFrameCount == 0)
     {
+        FH_LIST_STEP("scene render", 0);
         sceneRender(0, 0, 0, 0, 0, 0);
+        FH_LIST_STEP("after scene render", 0);
         {
-            extern int aurora_fh_remaster_enabled(void);
+            extern int aurora_fh_postfx_wanted(void);
             extern void aurora_fh_postfx_scene_sun(float x, float y, float z, int valid);
             extern void skyGetObjectLightDirection(GameObject * obj, f32 * x, f32 * y, f32 * z);
             extern f32* Camera_GetViewMatrix(void);
-            if (aurora_fh_remaster_enabled()) {
+            if (aurora_fh_postfx_wanted()) {
                 GameObject* sunObj = Obj_GetPlayerObject();
                 f32 lx = 0.0f;
                 f32 ly = -1.0f;
@@ -721,7 +753,7 @@ static void gameUpdate(void)
     }
     else
     {
-        screenBlankFrameCount = screenBlankFrameCount - 1;
+        screenBlankFrameCount = screenBlankFrameCount - gFhTickStep;
         if (screenBlankFrameCount < 0)
         {
             screenBlankFrameCount = 0;

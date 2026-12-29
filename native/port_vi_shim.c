@@ -49,14 +49,20 @@ static void wait_for_retrace_deadline(void) {
     return;
   }
 
-  periodNs = SDL_NS_PER_SECOND / (Uint64)(limit > 0 ? limit : VI_RETRACE_DEFAULT_HZ);
+  periodNs = (Uint64)fhConfigFramePeriodNs();
+  if (periodNs == 0) periodNs = SDL_NS_PER_SECOND / (Uint64)(limit > 0 ? limit : VI_RETRACE_DEFAULT_HZ);
   now = SDL_GetTicksNS();
 
   if (sNextRetraceNs == 0) {
     sNextRetraceNs = now + periodNs;
   } else if (now >= sNextRetraceNs + periodNs) {
     /* Do not run several retraces back-to-back after a long host stall. */
+#if defined(_WIN32)
+    /* The frame is already late: go on now. Waiting here made every long hitch one whole frame longer. */
+    sNextRetraceNs = now;
+#else
     sNextRetraceNs = now + periodNs;
+#endif
   }
 
   const Uint64 deadline = sNextRetraceNs;
@@ -65,12 +71,18 @@ static void wait_for_retrace_deadline(void) {
     struct timespec mono;
     struct timespec wake;
     long long wakeNs;
+#ifdef _WIN32
+    /* Windows: coarse sleep to ~2 ms before the deadline, the spin below covers the rest. */
+    (void)mono; (void)wake; (void)wakeNs;
+    if (deadline - now > 2500000ULL) SDL_DelayNS(deadline - now - 2000000ULL);
+#else
     clock_gettime(CLOCK_MONOTONIC, &mono);
     wakeNs = (long long)mono.tv_sec * 1000000000LL + mono.tv_nsec + (long long)(deadline - now - 150000ULL);
     wake.tv_sec = (time_t)(wakeNs / 1000000000LL);
     wake.tv_nsec = (long)(wakeNs % 1000000000LL);
     while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &wake, NULL) == EINTR) {
     }
+#endif
     now = SDL_GetTicksNS();
   }
   while (now < deadline) {
@@ -82,6 +94,12 @@ static void wait_for_retrace_deadline(void) {
 }
 
 static void shutdown_and_exit(void) {
+#ifndef __ANDROID__
+  { extern void fhPcResumeOnClose(void); fhPcResumeOnClose(); }
+#endif
+#ifdef _WIN32
+  { extern void fhPcNote(const char* what, int stack); fhPcNote("closed by the player (window or menu)", 0); }
+#endif
   fhAutosaveShutdown();
   fhModsShutdown();
   aurora_dvd_close();
@@ -109,9 +127,20 @@ void foxhollowFramePumpInit(void) {
   sFrameOpen = aurora_begin_frame();
 }
 
+#if defined(_WIN32)
+extern void fhPcSpikeMark(int k); /* test runs only, see pc/fhpc_spikes.cpp */
+#define FH_SPIKE_MARK(k) fhPcSpikeMark(k)
+#else
+#define FH_SPIKE_MARK(k) ((void)0)
+#endif
+
 void VIWaitForRetrace(void) {
+  FH_SPIKE_MARK(0);
   if (sFrameOpen) {
     fhModsDraw();
+#ifndef __ANDROID__
+    { extern void fhPcDraw(void); fhPcDraw(); }
+#endif
 #if defined(FOXHOLLOW_DEBUG_SHORTCUTS)
     fhDebugOverlayDraw();
     fhGalleryDrawOverlay();
@@ -120,21 +149,27 @@ void VIWaitForRetrace(void) {
       fhDrawBlackScreen();
     }
     fhGXCompleteFrame();
+    FH_SPIKE_MARK(1);
     aurora_end_frame();
 #if defined(FOXHOLLOW_DEBUG_INPUT_TIMING)
     fhDebugOverlayFramePresented();
 #endif
     sFrameOpen = 0;
   }
+  FH_SPIKE_MARK(2);
   fhModsUpdate();
   fhGalleryUpdate();
   fhAutosaveUpdate();
+  FH_SPIKE_MARK(3);
   wait_for_retrace_deadline();
+  FH_SPIKE_MARK(4);
   pump_events();
+  FH_SPIKE_MARK(5);
   while (!aurora_begin_frame()) {
     pump_events();
   }
   sFrameOpen = 1;
+  FH_SPIKE_MARK(6);
 #if defined(FOXHOLLOW_DEBUG_INPUT_TIMING)
   fhDebugOverlayFrameBegin();
 #endif

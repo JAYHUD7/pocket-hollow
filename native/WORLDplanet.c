@@ -237,7 +237,7 @@ void worldplanet_update(GameObject* obj) {
     tbl = &gWorldPlanetObjectIdTable;
     state = (obj)->extra;
     done = 0;
-    state->foxSpawnTimer -= 1;
+    state->foxSpawnTimer -= gFhTickStep;
     if (state->foxSpawnTimer == 1) {
         ObjPlacement* def;
         state->foxSpawnTimer = randomGetRange(WORLDPLANET_FOX_SPAWN_MIN_FRAMES, WORLDPLANET_FOX_SPAWN_MAX_FRAMES);
@@ -260,10 +260,10 @@ void worldplanet_update(GameObject* obj) {
     }
     worldplanet_updateMapLighting(obj);
     if (gWorldPlanetInputLockTimer != 0) {
-        gWorldPlanetInputLockTimer -= 1;
+        gWorldPlanetInputLockTimer -= gFhTickStep;
     }
     if (gWorldPlanetExitWarpTimer != 0) {
-        gWorldPlanetExitWarpTimer -= 1;
+        gWorldPlanetExitWarpTimer -= gFhTickStep;
         if (gWorldPlanetExitWarpTimer == 0) {
             setIsOvercast(1);
             setDrawCloudsAndLights(1);
@@ -302,7 +302,7 @@ void worldplanet_update(GameObject* obj) {
             ->spawnObject((void*)obj, WORLDPLANET_SELECTION_PFX_ID, &effectParams, WORLDPLANET_SELECTION_PFX_MODE, -1,
                           NULL);
         worldplanet_readMapInput(obj, in.inX, &in.inY);
-        (obj)->anim.rotZ -= 10;
+        (obj)->anim.rotZ -= FH_ISTEP(10);
         (obj)->anim.rotY = 0x3448;
         (obj)->anim.rotX = 0x4000;
         {
@@ -376,7 +376,7 @@ void worldplanet_update(GameObject* obj) {
                 (obj)->userData1 = 1;
             }
         }
-        gWorldPlanetPathProgress += 0.2f;
+        gWorldPlanetPathProgress += 0.2f * FH_FRAME_SCALE();
         if (gWorldPlanetPathProgress >= 21.0f) {
             gWorldPlanetPathProgress = 0.0f;
         }
@@ -447,7 +447,7 @@ void worldplanet_update(GameObject* obj) {
             switch (state->selectionLocked) {
             case 0:
                 if (gWorldPlanetReselectDelayTimer != 0) {
-                    gWorldPlanetReselectDelayTimer -= 1;
+                    gWorldPlanetReselectDelayTimer -= gFhTickStep;
                 } else if (gWorldPlanetSelectConfirmTimer == 0 &&
                            (state->unlockedPlanetMask & (1 << state->selectedPlanet)) != 0 &&
                            (buttons & WORLDPLANET_CONFIRM_BUTTON) != 0) {
@@ -456,7 +456,7 @@ void worldplanet_update(GameObject* obj) {
                 }
                 if (gWorldPlanetSelectConfirmTimer != 0) {
                     Pause_ResetMenuFrameCounter();
-                    gWorldPlanetSelectConfirmTimer -= 1;
+                    gWorldPlanetSelectConfirmTimer -= gFhTickStep;
                     if (gWorldPlanetSelectConfirmTimer <= 1) {
                         gWorldPlanetSelectConfirmTimer = 0;
                         Sfx_PlayFromObject(0, SFXTRIG_wmap_swoosh);
@@ -537,7 +537,7 @@ void worldplanet_update(GameObject* obj) {
                 if (tbl->orbitObjectIds[planetIdx] == WORLDPLANET_SPECIAL_ORBIT_OBJECT_ID) {
                     planetObj->anim.rotX = ang + tbl->orbitAngleOffsets[planetIdx] + 0x4000;
                 } else {
-                    planetObj->anim.rotX += WORLDPLANET_ORBIT_ROT_STEP;
+                    planetObj->anim.rotX += FH_ISTEP(WORLDPLANET_ORBIT_ROT_STEP);
                 }
                 if (state->orbitSoundFrameCount > WORLDPLANET_ORBIT_SOUND_DELAY_FRAMES) {
                     Sfx_KeepAliveLoopedObjectSound(planetObj, SFXTRIG_crf_babyambi2);
@@ -555,7 +555,7 @@ void worldplanet_update(GameObject* obj) {
                     (obj)->anim.localPosZ;
             }
         }
-        state->orbitSoundFrameCount += 1;
+        state->orbitSoundFrameCount += gFhTickStep;
     }
 }
 
@@ -591,9 +591,9 @@ void worldplanet_readMapInput(GameObject* obj, s8* outX, s8* outY) {
         }
         state->previousStickY = stickY;
         if (state->previousStickY < -WORLDPLANET_INPUT_STICK_THRESHOLD) {
-            state->stickYRepeatTimer++;
+            state->stickYRepeatTimer += gFhTickStep;
         } else if (state->previousStickY > WORLDPLANET_INPUT_STICK_THRESHOLD) {
-            state->stickYRepeatTimer++;
+            state->stickYRepeatTimer += gFhTickStep;
         } else {
             state->stickYRepeatTimer = 0;
         }
@@ -603,9 +603,9 @@ void worldplanet_readMapInput(GameObject* obj, s8* outX, s8* outY) {
         }
         state->previousStickX = stickX;
         if (state->previousStickX < -WORLDPLANET_INPUT_STICK_THRESHOLD) {
-            state->stickXRepeatTimer++;
+            state->stickXRepeatTimer += gFhTickStep;
         } else if (state->previousStickX > WORLDPLANET_INPUT_STICK_THRESHOLD) {
-            state->stickXRepeatTimer++;
+            state->stickXRepeatTimer += gFhTickStep;
         } else {
             state->stickXRepeatTimer = 0;
         }

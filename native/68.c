@@ -168,11 +168,18 @@ __attribute__((noinline)) void firstPersonDoControls(CameraObject* camera) {
     spin = stickX * (6.0f - 4.0f * zoom);
     spin = interpolate(spin - gCameraModeViewfinderState->yawSpeed, 0.12f, timeDelta);
     gCameraModeViewfinderState->yawSpeed = gCameraModeViewfinderState->yawSpeed + spin;
-    if ((gCameraModeViewfinderState->yawSpeed > -5.0f) && (gCameraModeViewfinderState->yawSpeed < 5.0f)) {
+    /* The dead band compares the speed reached after one whole tick of build-up. Above 60 fps one frame adds only a
+     * fraction of that, so zeroing every frame would stop a gentle stick push from ever turning the view: zero the
+     * stored speed on ticks only, and until then just do not turn while it is inside the band. */
+    if (FH_TICK() && (gCameraModeViewfinderState->yawSpeed > -5.0f) && (gCameraModeViewfinderState->yawSpeed < 5.0f)) {
         gCameraModeViewfinderState->yawSpeed = 0.0f;
     }
+    spin = gCameraModeViewfinderState->yawSpeed;
+    if (gFhHighRate && (spin > -5.0f) && (spin < 5.0f)) {
+        spin = 0.0f;
+    }
     spinI = (int)(15360.0f * ((f32)stickY / 120.0f));
-    camera->anim.rotX = gCameraModeViewfinderState->yawSpeed * timeDelta + (f32)camera->anim.rotX;
+    camera->anim.rotX = FH_ISTEPF(spin) + (f32)camera->anim.rotX;
     spinI = spinI - (camera->anim.rotY & 0xffffU);
     pitchDelta = spinI;
     if (pitchDelta > 0x8000) {
@@ -182,7 +189,7 @@ __attribute__((noinline)) void firstPersonDoControls(CameraObject* camera) {
         pitchDelta = pitchDelta + 0xffff;
     }
     spin = interpolate((f32)pitchDelta, 1.0f / (32.0f * zoom + 16.0f), timeDelta);
-    camera->anim.rotY = camera->anim.rotY + spin;
+    camera->anim.rotY = camera->anim.rotY + FH_ISTEP_FRAC(spin); /* whole-number angle: keep the fraction above 60 fps */
     if (camera->anim.rotY > 0x3c00) {
         camera->anim.rotY = 0x3c00;
     }
@@ -448,7 +455,8 @@ void CameraModeViewfinder_update(CameraObject* camera) {
             if (angleDiff < -0x8000) {
                 angleDiff = angleDiff + 0xffff;
             }
-            camera->anim.rotY = *(s16*)&camera->anim.rotY + (int)((f32)angleDiff * timeDelta) / 8;
+            camera->anim.rotY = *(s16*)&camera->anim.rotY +
+                                (gFhHighRate ? fhIStepPhase((f32)angleDiff / 8.0f) : (int)((f32)angleDiff * timeDelta) / 8);
         }
         if (brightness != 0) {
             (*gCameraInterface)->setMode(CAMCONTROL_ACTION_DEFAULT, 0, 1, 0, NULL, 0, 0xff);

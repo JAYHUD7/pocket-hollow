@@ -797,7 +797,7 @@ int dll_19_updateSequenceMovement(GameObject* obj, ObjSeqState* seq, char* st, v
     nz = t->anim.localPosZ - seq->posOffsetZ;
     {
         f32 total = sqrtf(nx * nx + nz * nz);
-        f32 step = timeDelta * (total - dist);
+        f32 step = (gFhHighRate ? 1.0f : timeDelta) * (total - dist);
         f32 td;
         step *= 0.25f;
         if (step > 50.0f) {
@@ -806,7 +806,7 @@ int dll_19_updateSequenceMovement(GameObject* obj, ObjSeqState* seq, char* st, v
             step = 15.0f;
         }
         if (dist <= gDll19SeqMinDist) {
-            gDll19SeqStallCount = gDll19SeqStallCount + 1;
+            gDll19SeqStallCount = gDll19SeqStallCount + gFhTickStep;
         }
         if (dist >= total || gDll19SeqStallCount > 9) {
             GameObject* t2 = ((BaddieState*)st)->targetObj;
@@ -884,7 +884,8 @@ void dll_19_updateMovementBlend(GameObject* obj, void* state, void* unusedState,
         st->animSpeedA = rest;
     }
     st->animSpeedB = 0.0f;
-    obj->anim.rotX = 182.0f * ((f32)st->turnRate * timeDelta / speed) + (f32)obj->anim.rotX;
+    obj->anim.rotX = gFhHighRate ? (f32)fhIStepPhase(182.0f * ((f32)st->turnRate / speed)) + (f32)obj->anim.rotX
+                                 : 182.0f * ((f32)st->turnRate * timeDelta / speed) + (f32)obj->anim.rotX;
     st->animSpeedC += timeDelta * ((st->inputMagnitude - st->animSpeedC) / st->velSmoothTime);
     st->animSpeedA += timeDelta * ((st->inputMagnitude - st->animSpeedA) / st->velSmoothTime);
     if (st->animSpeedC > cap) {

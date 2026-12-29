@@ -127,9 +127,9 @@ static void mmshShrine_updateHoverMotion(GameObject* obj) {
         return;
     }
 
-    state->orbitPhaseA += (int)(512.0f * timeDelta);
-    state->orbitPhaseB += (int)(128.0f * timeDelta);
-    state->orbitPhaseC += (int)(192.0f * timeDelta);
+    state->orbitPhaseA += (int)(FH_ISTEPF(512.0f));
+    state->orbitPhaseB += (int)(FH_ISTEPF(128.0f));
+    state->orbitPhaseC += (int)(FH_ISTEPF(192.0f));
 
     obj->anim.localPosY =
         20.0f + (placement->base.posY + mathSinf((3.1415927f * state->orbitPhaseA) / 32768.0f));
@@ -161,7 +161,7 @@ static void mmshShrine_updateHoverMotion(GameObject* obj) {
         if (angleDelta < -0x8000) {
             angleDelta += 0xFFFF;
         }
-        obj->anim.rotX = (s16)(obj->anim.rotX + (int)(((f32)angleDelta * timeDelta) / 12.0f));
+        obj->anim.rotX = (s16)(obj->anim.rotX + (int)FH_ISTEP_FRAC(((f32)angleDelta * timeDelta) / 12.0f));
     }
     distance = Vec_xzDistance(&obj->anim.worldPosX, &player->anim.worldPosX);
     if (distance <= 30.0f) {
@@ -351,7 +351,7 @@ static void mmshShrine_update(GameObject* obj) {
     player = Obj_GetPlayerObject();
 
     if (obj->userData1 != 0) {
-        obj->userData1--;
+        obj->userData1 -= gFhTickStep;
         if (obj->userData1 == 0) {
             skySetSlotFlag80(7, 1);
             getEnvfxAct(obj, player, 0x20D, 0);

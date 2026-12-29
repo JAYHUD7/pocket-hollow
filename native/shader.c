@@ -1,4 +1,6 @@
 #include "main/dll/partfx_interface.h"
+#include "main/frame_timing.h"
+#include "foxhollow_config.h"
 #include "dolphin/os/OSReport.h"
 #include "dolphin/mtx.h"
 #include "main/asset_load.h"
@@ -369,7 +371,7 @@ void loadNextMap(void)
     pos = (SaveGameCharacterPosition*)(*gMapEventInterface)->getCurCharPos();
     if (gArrivedWarpIndex != -1)
     {
-        gWarpArrivalTimer -= 1;
+        gWarpArrivalTimer -= gFhTickStep;
         if ((s8)gWarpArrivalTimer < 0)
         {
             if (gArrivedWarpIndex > -1 && (s8)gRcpWarpTransitionType != 0)
@@ -533,6 +535,122 @@ void mapInstantiateObjects(MapRomListPage* page, int mapId, int index, GameObjec
     }
 }
 
+/* Arwing flights on PC: the course is only 3-4 blocks wide and 70 long, so every block of it is loaded once
+ * at the start and kept until the map changes. The normal 16x16 window still works as before; lightmap.c
+ * draws the rows beyond it from this table. */
+#define FH_ARW_MAX_W 6
+#define FH_ARW_MAX_H 80
+#define FH_ARW_MAX_BLOCKS 120 /* the window tables hold s8 block slots */
+static int sFhArwMap = -1;
+static u8 sFhArwComplete;
+static int sFhArwMinX, sFhArwMinZ, sFhArwW, sFhArwH;
+static s8 sFhArwCells[MAP_BLOCK_LAYER_COUNT][FH_ARW_MAX_W * FH_ARW_MAX_H]; /* slot, -1 not loaded yet, -2 empty */
+static u8 sFhArwPinned[128];
+
+int fhArwWholeLevel(void)
+{
+#ifdef _WIN32
+    return gShaderCurMapEventId >= 0x3a && gShaderCurMapEventId <= 0x3e;
+#else
+    return 0;
+#endif
+}
+
+/* Rocks, ships, mines, rings and pickups of the flights: never range-limited in whole-level mode. */
+static int fhArwWholeObj(const ObjPlacement* placement)
+{
+    if (!fhArwWholeLevel())
+        return 0;
+    switch (placement->objectId)
+    {
+    case 1544: case 1545: case 1547: case 1548: case 1558: case 1559: case 1649:
+    case 1696: case 1749: case 1750: case 1751: case 2025: case 2032:
+        return 1;
+    }
+    return 0;
+}
+
+int fhArwGetLevel(int* minX, int* minZ, int* w, int* h)
+{
+    if (sFhArwMap == -1 || sFhArwMap != gShaderCurMapEventId)
+        return 0;
+    *minX = sFhArwMinX;
+    *minZ = sFhArwMinZ;
+    *w = sFhArwW;
+    *h = sFhArwH;
+    return 1;
+}
+
+MapBlockData* fhArwGetCell(int layer, int x, int z)
+{
+    int idx = sFhArwCells[layer][x + z * FH_ARW_MAX_W];
+    return idx < 0 ? NULL : gMapBlocks[idx];
+}
+
+static void fhArwUnpin(void)
+{
+    int i, j, k;
+    if (sFhArwMap == -1)
+        return;
+    sFhArwMap = -1;
+    for (i = 0; i < 128; i++)
+    {
+        MapBlockData* block;
+        if (!sFhArwPinned[i])
+            continue;
+        sFhArwPinned[i] = 0;
+        if (--gMapBlockRefCounts[i] != 0)
+            continue;
+        block = gMapBlocks[i];
+        gMapBlockIds[i] = -1;
+        gMapBlocks[i] = NULL;
+        for (j = 0; j < block->shaderCount; j++)
+        {
+            Shader* shader = &block->shaders[j];
+            for (k = 0; k < shader->layerCount; k++)
+            {
+                ShaderLayer* sl = &shader->layers[k];
+                if (sl->scrollMtx != 0xff && gMapTextureScrolls[sl->scrollMtx].refCount != 0)
+                    gMapTextureScrolls[sl->scrollMtx].refCount -= 1;
+                if (sl->materialId != 0)
+                    mapTextureOverrideRelease(sl->texture, sl->materialId);
+            }
+        }
+        for (j = 0; j < block->textureCount; j++)
+            textureFree(block->textures[j].texture);
+        if (block->auxData != NULL)
+            mm_free(block->auxData);
+        if (block->hits != NULL)
+            mm_free(block->hits);
+        setMapBlockFlag();
+        mm_free(block);
+    }
+}
+
+/* Port: scene controllers, trigger zones, warps and other unseen helpers act as soon as they load, so a longer draw
+ * distance made their scenes start early (Dragon Rock's EarthWalker). They keep the original load distance. */
+extern float fhConfigDrawDistScale(void);
+static float sFhTriggerLoadScale = 1.0f; /* set once per load pass */
+static float fhObjLoadScale(int id)
+{
+    switch (id)
+    {
+    /* Trigger lines, boxes, spheres and cylinders: they act when Fox passes them, not when they load. With Speed Boost
+     * Fox could run through one before it was loaded (ThornTail Hollow, the scene after the 4th SpellStone). */
+    case 75: case 76: case 77: case 560:
+        return sFhTriggerLoadScale;
+    /* scene controllers (dll 274, 275) */
+    case 189: case 238: case 347: case 383: case 410: case 716: case 950: case 965: case 1186: case 1514: case 1589:
+    case 1798: case 1826: case 1854: case 1922: case 1965: case 2069: case 2082:
+    /* trigger zones (dll 294) */
+    case 79: case 84:
+    /* path points, Tricky's warps and side commands, warp points, fixed cameras, sound players, enemy helpers */
+    case 88: case 110: case 117: case 796: case 1511: case 68: case 645: case 1927:
+        return 1.0f;
+    }
+    return fhConfigDrawDistScale();
+}
+
 int objShouldUnload(GameObject* obj)
 {
     u8* def;
@@ -566,6 +684,10 @@ int objShouldUnload(GameObject* obj)
     if (keep == 0)
     {
         return 1;
+    }
+    if (fhArwWholeObj((ObjPlacement*)def))
+    {
+        return 0;
     }
     flags = def[4];
     if (flags & 1)
@@ -634,7 +756,7 @@ int objShouldUnload(GameObject* obj)
         y = gCameraPosByTransformSpace[idx2].y;
         z = gCameraPosByTransformSpace[idx2].z;
     }
-    dist = obj->anim.loadDistance;
+    dist = obj->anim.loadDistance * fhObjLoadScale(obj->anim.romDefNo);
     if (obj->anim.parent != NULL)
     {
         x -= obj->anim.localPosX;
@@ -712,6 +834,10 @@ static int objShouldLoad(ObjPlacement* placement, s8 viewSlot, int mapEventGroup
     if (objVisibleForAct(placement, t) == 0)
     {
         return 0;
+    }
+    if (!(placement->loadFlags & 2) && fhArwWholeObj(placement))
+    {
+        return 1;
     }
     if (placement->loadFlags & 1)
     {
@@ -794,7 +920,7 @@ static int objShouldLoad(ObjPlacement* placement, s8 viewSlot, int mapEventGroup
         y = p[1];
         z = p[2];
     }
-    range = (f32)(placement->loadRange << 3);
+    range = (f32)(placement->loadRange << 3) * fhObjLoadScale(*(s16*)placement);
     d = x - placement->posX;
     dy = y - placement->posY;
     dz = z - placement->posZ;
@@ -813,6 +939,7 @@ static int objShouldLoad(ObjPlacement* placement, s8 viewSlot, int mapEventGroup
     }
     return 0;
 }
+
 
 void mapLoadUnloadObjects(int flag)
 {
@@ -837,6 +964,11 @@ void mapLoadUnloadObjects(int flag)
     int vis;
     int idx;
 
+    {
+        static const float sFhBoost[6] = {1.0f, 1.25f, 1.5f, 2.0f, 2.5f, 3.0f};
+        int boost = fhConfigAmValue(FH_CHEAT_SPEED);
+        sFhTriggerLoadScale = boost > 0 && boost < 6 ? 1.0f + sFhBoost[boost] : 1.0f;
+    }
     count = 0;
     i = 0;
     tp = gMapBlockCellEntryTables;
@@ -1415,7 +1547,7 @@ static void trackLoadBlockEnd(MapBlockData* block, int blockId, int slotIdx, int
     if (i == count)
     {
         gMapBlockCount++;
-        if (gMapBlockCount == 0x40)
+        if (gMapBlockCount == 0x80)
         {
             OSReport(sTrackLoadBlockOverrunError);
         }
@@ -1523,6 +1655,7 @@ void unloadMap(void)
     audioStopByMask(4);
     Sfx_ClearLoopedObjectSounds();
     nop_onUnloadMap(1, 0);
+    fhArwUnpin();
     for (layer = 0; layer < MAP_BLOCK_LAYER_COUNT; layer++)
     {
         cur = gMapBlockLayerTables[layer];
@@ -1736,7 +1869,7 @@ void beginLoadingMap(void)
             b[j * 12 + 9] = -1;
         }
     }
-    for (j = 0; j < 64; j++)
+    for (j = 0; j < 128; j++)
     {
         *(s16*)((char*)gMapBlockIds + j * 2) = -1;
         gMapBlocks[j] = NULL;
@@ -2077,6 +2210,108 @@ static inline void mapMarkRectRows(char* g3, int* rect)
 }
 
 extern char sTrackPiLockedFormat[];
+
+/* Called after a window move, once the current map's block files are in. Retries cells whose file wasn't. */
+static void fhArwSync(void)
+{
+    int layer, x, z, i, j;
+    MapBounds* bounds;
+
+    if (!fhArwWholeLevel())
+    {
+        fhArwUnpin();
+        return;
+    }
+    if (sFhArwMap != gShaderCurMapEventId)
+    {
+        fhArwUnpin();
+        bounds = (MapBounds*)gShaderMapRomBuffers[1] + gShaderCurMapEventId;
+        sFhArwMinX = bounds->minX;
+        sFhArwMinZ = bounds->minZ;
+        sFhArwW = bounds->maxX - bounds->minX + 1;
+        sFhArwH = bounds->maxZ - bounds->minZ + 1;
+        if (sFhArwW < 1 || sFhArwW > FH_ARW_MAX_W || sFhArwH < 1 || sFhArwH > FH_ARW_MAX_H)
+            return;
+        memset(sFhArwCells, -1, sizeof(sFhArwCells));
+        sFhArwMap = gShaderCurMapEventId;
+        sFhArwComplete = 0;
+    }
+    if (sFhArwComplete)
+        return;
+    sFhArwComplete = 1;
+    setForceLoadImmediately();
+    for (layer = 0; layer < MAP_BLOCK_LAYER_COUNT; layer++)
+    {
+        for (z = 0; z < sFhArwH; z++)
+        {
+            for (x = 0; x < sFhArwW; x++)
+            {
+                s8* cell = &sFhArwCells[layer][x + z * FH_ARW_MAX_W];
+                MapCellEntry entry;
+                MapBlockData* block;
+
+                if (*cell != -1)
+                    continue;
+                if (mapCoordsToId(sFhArwMinX + x, sFhArwMinZ + z, layer) != sFhArwMap)
+                {
+                    *cell = -2;
+                    continue;
+                }
+                mapFillCellEntry(sFhArwMinX + x, sFhArwMinZ + z, &entry, layer);
+                if (entry.blockId < 0)
+                {
+                    *cell = -2;
+                    continue;
+                }
+                if (mapCheckCurBlocks(entry.romListIndex) == -1)
+                {
+                    sFhArwComplete = 0;
+                    continue;
+                }
+                for (i = 0; i < gMapBlockCount; i++)
+                {
+                    if (gMapBlockIds[i] == entry.blockId)
+                        break;
+                }
+                if (i == gMapBlockCount)
+                {
+                    for (i = 0; i < gMapBlockCount && gMapBlockIds[i] != -1; i++)
+                    {
+                    }
+                    if (i >= FH_ARW_MAX_BLOCKS)
+                        continue;
+                    block = MapBlock_loadFromFile(entry.blockId);
+                    if (block == NULL)
+                    {
+                        *cell = -2;
+                        continue;
+                    }
+                    MapBlock_init(block);
+                    for (j = 0; j < block->textureCount; j++)
+                        block->textures[j].texture =
+                            textureLoad(-(int)((u32)block->textures[j].fileId | 0x8000), 0);
+                    MapBlock_initHits(block, entry.blockId);
+                    MapBlock_initShaders(block);
+                    if (i == gMapBlockCount)
+                        gMapBlockCount++;
+                    gMapBlocks[i] = block;
+                    gMapBlockIds[i] = entry.blockId;
+                    gMapBlockRefCounts[i] = 0;
+                    setMapBlockFlag();
+                    block->unused00 = mapBlockGetUnused00Value(block);
+                    DCStoreRange(block, block->size);
+                }
+                if (!sFhArwPinned[i])
+                {
+                    sFhArwPinned[i] = 1;
+                    gMapBlockRefCounts[i]++;
+                }
+                *cell = i;
+            }
+        }
+    }
+    clearForceLoadImmediately();
+}
 
 void doPendingMapLoads(void)
 {
@@ -2491,6 +2726,7 @@ void doPendingMapLoads(void)
                         savedBlocks++;
                     }
                 }
+                fhArwSync();
                 gMapCellRenderInstrBits = 0;
                 gMapCellRenderInstrsEnabled = 0;
             }
@@ -3181,7 +3417,7 @@ int objUpdateOpacity(GameObject* obj)
         return 0;
     }
     ptr = (ObjPlacement*)obj->anim.placementData;
-    if (ptr != 0 && (ptr->mapActFlagsHi & 1))
+    if (ptr != 0 && ((ptr->mapActFlagsHi & 1) || fhArwWholeObj(ptr)))
     {
         obj->anim.renderAlpha = (u8)(((op + 1) * 255) >> 8);
     }
@@ -3193,6 +3429,7 @@ int objUpdateOpacity(GameObject* obj)
             obj->anim.renderAlpha = 0;
             return 0;
         }
+        { extern float fhConfigDrawDistScale(void); range *= fhConfigDrawDistScale(); }
         player = Obj_GetPlayerObject();
         if (ptr != 0 && (ptr->mapActFlagsHi & 2) && player != 0)
         {

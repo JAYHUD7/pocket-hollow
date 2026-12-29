@@ -351,21 +351,36 @@ void waitNextFrame(void) {
     if (timeDelta > 6.0f) {
         timeDelta = 6.0f;
     }
-    if (timeDelta > 0.8f && timeDelta < 1.25f) {
-        /* Snap near-60Hz frames to exactly 1.0 for smooth motion, but keep the
-         * time we drop in a debt counter and pay it back as a whole extra step.
-         * Without this, cutscenes run slower than real time and drift out of
-         * sync with streamed voice audio. */
+    {
+        /* Snap frames that land near the target rate to exactly one target frame (1.0 at 60,
+         * 0.5 at 120, 0.25 at 240) for smooth motion, but keep the time we drop in a debt
+         * counter and pay it back as a whole extra frame. Without the snap, timer jitter of a
+         * fraction of a millisecond shows up as uneven movement and, at high rate, as logic
+         * ticks that land on the wrong frame; without the debt, cutscenes run slower than real
+         * time and drift out of sync with streamed voice audio. */
         static f32 sFhTimeDebt = 0.0f;
-        sFhTimeDebt += timeDelta - 1.0f;
-        timeDelta = 1.0f;
-        if (sFhTimeDebt >= 1.0f) {
-            timeDelta = 2.0f;
-            sFhTimeDebt -= 1.0f;
-        } else if (sFhTimeDebt < -0.5f) {
-            sFhTimeDebt = -0.5f;
+        static f32 sFhSnapTarget = 1.0f;
+        const int fhLimit = fhConfigFrameLimit();
+        const long long fhPeriodNs = fhConfigFramePeriodNs();
+        const f32 target = (fhLimit >= 90 && fhPeriodNs > 0) ? (f32)((double)fhPeriodNs * 60.0 / 1000000000.0) : 1.0f;
+        if (target != sFhSnapTarget) {
+            sFhSnapTarget = target;
+            sFhTimeDebt = 0.0f;
+            gFrameStepRemainder = 0.0f;
         }
-        gFrameStepRemainder = 0.0f;
+        if (timeDelta > 0.8f * target && timeDelta < 1.25f * target) {
+            sFhTimeDebt += timeDelta - target;
+            timeDelta = target;
+            if (sFhTimeDebt >= target) {
+                timeDelta = 2.0f * target;
+                sFhTimeDebt -= target;
+            } else if (sFhTimeDebt < -0.5f * target) {
+                sFhTimeDebt = -0.5f * target;
+            }
+            if (target == 1.0f) {
+                gFrameStepRemainder = 0.0f;
+            }
+        }
     }
     {
         extern void fhDumpNearbyObjects(void);
@@ -377,13 +392,23 @@ void waitNextFrame(void) {
     } else {
         oneOverTimeDelta = 1.0f;
     }
+    gFhPhase0 = gFrameStepRemainder;
+    gFhPhase1 = dt + gFrameStepRemainder;
     step = (int)(dt + gFrameStepRemainder);
     framesThisStep = step;
     frames = step & 0xff;
     gFrameStepRemainder = (dt + gFrameStepRemainder) - (f32)frames;
     framesThisStepUnclamped = step;
-    if (frames < 1) {
-        framesThisStep = 1;
+    gFhHighRate = fhConfigFrameLimit() >= 90;
+    if (gFhHighRate) {
+        gFhTickStep = step > 1 ? 1 : step;
+        gFhFrameNo++;
+        gFhTickNo += gFhTickStep;
+    } else {
+        gFhTickStep = 1;
+        if (frames < 1) {
+            framesThisStep = 1;
+        }
     }
     lvl = OSDisableInterrupts();
     gVideoWaitThread = OSGetCurrentThread();

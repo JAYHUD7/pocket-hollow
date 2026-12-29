@@ -322,16 +322,23 @@ void Camera_UpdateShakeAndFarPlane(void) {
         if (gCameraFarPlaneTransitionFramesLeft < 0) {
             gCameraFarPlaneTransitionFramesLeft = 0;
         }
-        gCameraFarPlane = ((f32)gCameraFarPlaneTransitionFramesLeft / gCameraFarPlaneTransitionFrames) *
-                              (gCameraFarPlaneTransitionStart - gCameraFarPlaneTransitionTarget) +
-                          gCameraFarPlaneTransitionTarget;
+        {
+            /* The countdown is whole ticks. Above 60 fps slide the far plane through the tick instead of stepping it. */
+            f32 framesLeft = (f32)gCameraFarPlaneTransitionFramesLeft;
+            if (gFhHighRate && gCameraFarPlaneTransitionFramesLeft > 0) {
+                framesLeft -= gFhPhase1 - floorf(gFhPhase1);
+            }
+            gCameraFarPlane = (framesLeft / gCameraFarPlaneTransitionFrames) *
+                                  (gCameraFarPlaneTransitionStart - gCameraFarPlaneTransitionTarget) +
+                              gCameraFarPlaneTransitionTarget;
+        }
     }
 
     gObjTransformMatrixSlot = 0;
     camera = &gCameras[gCameraCurrentViewIndex];
 
     if (camera->shakeMode == 0) {
-        camera->shakeCooldown--;
+        camera->shakeCooldown -= gFhTickStep;
         while (camera->shakeCooldown < 0) {
             camera->shakeCooldown++;
             camera->shakeOffsetY = 0.9f * -camera->shakeOffsetY;
@@ -342,7 +349,9 @@ void Camera_UpdateShakeAndFarPlane(void) {
         phaseScale = 65535.0f * camera->shakeFrequency;
         sinePhase = (3.1415927f * (phaseScale * shakeTime)) / 32768.0f;
         camera->shakeOffsetY = camera->shakeAmplitude * expTerm * mathCosf(sinePhase);
-        if ((camera->shakeOffsetY < 0.1f) && (camera->shakeOffsetY > -0.1f)) {
+        /* The shake ends when a sample lands near zero. More frames mean more samples near the wave's zero crossings,
+         * which would end it early: test once per tick, as at 60. */
+        if (FH_TICK() && (camera->shakeOffsetY < 0.1f) && (camera->shakeOffsetY > -0.1f)) {
             camera->shakeOffsetY = 0.0f;
             camera->shakeMode = -1;
         }
@@ -1138,7 +1147,7 @@ int fhPhotoFrame(void) {
         in[i] = (v != v) ? 0.0f : (v < -1.0f ? -1.0f : (v > 1.0f ? 1.0f : v));
     }
     step = timeDelta;
-    if (!(step > 0.25f)) step = 0.25f;
+    if (!(step > (gFhHighRate ? 0.1f : 0.25f))) step = 0.25f;
     if (step > 3.0f) step = 3.0f;
 
     /* The view matrix rows are the camera's own axes in world space; it looks down its -Z. */
@@ -1182,8 +1191,8 @@ int fhPhotoFrame(void) {
     return 1;
 }
 
-#ifdef __ANDROID__
-#include <jni.h>
+#if 1 /* Android JNI; plain C functions on PC (fh_jni_shim.h) */
+#include "fh_jni_shim.h"
 #define FH_PHOTO_JNI(ret, name) JNIEXPORT ret JNICALL Java_dev_foxhollow_android_PhotoMode_##name
 
 FH_PHOTO_JNI(void, nativeSet)(JNIEnv* e, jclass c, jint on) {

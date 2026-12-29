@@ -137,6 +137,57 @@ static inline f32 arwarwing_readTriggerL(void) {
     return -(f32)(u32)padGetLTrigger(0) / 150.0f;
 }
 
+/* Getting stuck on an object (changed from the original at player request, at every frame rate): solid objects hold the
+ * Arwing in place, and each hit took the steering away for most of 25 ticks before the next one began. While held, the
+ * player keeps the steering, and after 25 ticks of no headway the Arwing is let through. */
+static f32 sFhArwLastZ;
+static f32 sFhArwBlocked;
+static f32 sFhArwPassTime;
+static u8 sFhArwHitsOff;
+
+static void arwarwing_letThrough(GameObject* obj, ArwingState* state, const f32* wanted) {
+    CurvesCollisionState* pathControl = &state->pathControl;
+    f32 expected = state->velZ * timeDelta;
+    f32 moved = wanted[2] - sFhArwLastZ;
+
+    sFhArwLastZ = wanted[2];
+    if (state->mode == ARWING_MODE_DEAD || state->mode == ARWING_MODE_EXPLODE || state->mode == ARWING_MODE_WARPOUT) {
+        sFhArwBlocked = 0.0f;
+        sFhArwPassTime = 0.0f;
+    } else if (sFhArwPassTime > 0.0f) {
+        sFhArwPassTime -= timeDelta;
+        if ((s8)pathControl->surfaceFlags != 0 && sFhArwPassTime < 15.0f) {
+            sFhArwPassTime = 15.0f; /* still crossing it */
+        }
+        obj->anim.localPosX = wanted[0];
+        obj->anim.localPosY = wanted[1];
+        obj->anim.localPosZ = wanted[2];
+        obj->anim.worldPosX = wanted[0];
+        obj->anim.worldPosY = wanted[1];
+        obj->anim.worldPosZ = wanted[2];
+        (*gPathControlInterface)->attachObject((void*)obj, pathControl);
+        pathControl->surfaceFlags = 0;
+    } else {
+        if ((state->velZ > 0.5f || state->velZ < -0.5f) && moved / expected < 0.3f) {
+            sFhArwBlocked += timeDelta;
+        } else {
+            sFhArwBlocked = sFhArwBlocked > 2.0f * timeDelta ? sFhArwBlocked - 2.0f * timeDelta : 0.0f;
+        }
+        if (sFhArwBlocked > 25.0f) {
+            sFhArwBlocked = 0.0f;
+            sFhArwPassTime = 45.0f;
+            if (ObjHits_IsObjectEnabled(obj) != 0) {
+                ObjHits_DisableObject(obj);
+                sFhArwHitsOff = 1;
+            }
+        }
+    }
+    if (sFhArwHitsOff && sFhArwPassTime <= 0.0f) {
+        sFhArwHitsOff = 0;
+        ObjHits_EnableObject(obj);
+    }
+}
+
 __attribute__((noinline)) void arwarwing_readControls(GameObject* obj, ArwingState* state) {
     ArwingState* aw = state;
     f32 knockX;
@@ -165,6 +216,11 @@ __attribute__((noinline)) void arwarwing_readControls(GameObject* obj, ArwingSta
         if (aw->damageFlashTimer <= zero) {
             aw->hitShake = 0;
             (*gPathControlInterface)->attachObject((void*)obj, &aw->pathControl);
+        }
+        if (sFhArwBlocked > 0.0f || sFhArwPassTime > 0.0f) {
+            /* held by an object: only as much knock-back as there is sideways push, the rest stays with the player */
+            f32 side = sqrtf(knockX * knockX + knockY * knockY);
+            knockBlend *= side < 1.0f ? side : 1.0f;
         }
         {
             f32 stickWeight;
@@ -245,9 +301,9 @@ void arwarwing_updateBarrelRoll(GameObject* obj, ArwingState* state) {
     f32 rollVel;
 
     state->barrelRollAngle =
-        (int)(timeDelta * (state->barrelRollDirection * state->barrelRollSpeedScale) + (f32)state->barrelRollAngle);
+        (int)(FH_ISTEPF(state->barrelRollDirection * state->barrelRollSpeedScale) + (f32)state->barrelRollAngle);
     obj->anim.rotZ =
-        (s16)(timeDelta * (state->barrelRollDirection * state->barrelRollSpeedScale) + (f32) * &obj->anim.rotZ);
+        (s16)(FH_ISTEPF(state->barrelRollDirection * state->barrelRollSpeedScale) + (f32) * &obj->anim.rotZ);
     rollVel = state->barrelRollDirection;
     zero = 0.0f;
     if (rollVel > zero) {
@@ -376,8 +432,8 @@ void arwarwing_updateFlightPhysics(GameObject* obj, ArwingState* state) {
     }
     rateStep = (int)(f32)((int)((f32)angDelta * arwing->rotXGain) - arwing->rotXRate);
     rateStep = (rateStep < -0x32) ? -0x32 : ((rateStep > 0x32) ? 0x32 : rateStep);
-    arwing->rotXRate = (int)((f32)rateStep * timeDelta + (f32)((ArwingState*)arwing)->rotXRate);
-    arwing->rotXCur = (f32)arwing->rotXRate * timeDelta + arwing->rotXCur;
+    arwing->rotXRate = (int)((f32)rateStep * FH_TICK_TIME_DELTA() + (f32)((ArwingState*)arwing)->rotXRate);
+    arwing->rotXCur = FH_ISTEPF(arwing->rotXRate) + arwing->rotXCur;
 
     angDelta = arwing->rotYTarget - (u16)arwing->rotYCur;
     if (angDelta > 0x8000) {
@@ -388,8 +444,8 @@ void arwarwing_updateFlightPhysics(GameObject* obj, ArwingState* state) {
     }
     rateStep = (int)(f32)((int)((f32)angDelta * arwing->rotYGain) - arwing->rotYRate);
     rateStep = (rateStep < -0x32) ? -0x32 : ((rateStep > 0x32) ? 0x32 : rateStep);
-    arwing->rotYRate = (int)((f32)rateStep * timeDelta + (f32)((ArwingState*)arwing)->rotYRate);
-    arwing->rotYCur = (f32)arwing->rotYRate * timeDelta + arwing->rotYCur;
+    arwing->rotYRate = (int)((f32)rateStep * FH_TICK_TIME_DELTA() + (f32)((ArwingState*)arwing)->rotYRate);
+    arwing->rotYCur = FH_ISTEPF(arwing->rotYRate) + arwing->rotYCur;
 
     angDelta = arwing->rotZTarget - (u16)arwing->rotZCur;
     if (angDelta > 0x8000) {
@@ -401,7 +457,7 @@ void arwarwing_updateFlightPhysics(GameObject* obj, ArwingState* state) {
     rateStep = (int)((f32)(int)((f32)angDelta * arwing->rotZGain) - arwing->rotZRate);
     rateStep = (rateStep < -0x64) ? -0x64 : ((rateStep > 0x64) ? 0x64 : rateStep);
     arwing->rotZRate = rateStep * timeDelta + ((ArwingState*)arwing)->rotZRate;
-    arwing->rotZCur = arwing->rotZRate * timeDelta + arwing->rotZCur;
+    arwing->rotZCur = FH_ISTEPF(arwing->rotZRate) + arwing->rotZCur;
 
     if (arwing->mode == 0) {
         angDelta = arwing->rotZTrimTarget - (u16)arwing->rotZTrimCur;
@@ -412,7 +468,7 @@ void arwarwing_updateFlightPhysics(GameObject* obj, ArwingState* state) {
             angDelta = angDelta + 0xffff;
         }
         arwing->rotZTrimCur =
-            (int)(timeDelta * ((f32)angDelta * arwing->rotZTrimGain) + (f32)((ArwingState*)arwing)->rotZTrimCur);
+            (int)(FH_ISTEPF((f32)angDelta * arwing->rotZTrimGain) + (f32)((ArwingState*)arwing)->rotZTrimCur);
         if ((f32)arwing->rotZTrimCur > arwing->rotZBlendThreshold ||
             arwing->rotZTrimCur < -arwing->rotZBlendThreshold) {
             arwing->rotZBlend = arwing->rotZBlend - arwing->rotZBlendRate * timeDelta;
@@ -457,14 +513,14 @@ void arwarwing_updateFlightPhysics(GameObject* obj, ArwingState* state) {
         (arwing->bobBlend * (arwing->bobRotZAmp * mathSinf(3.1415927f * (f32)(u32)arwing->bobRotZPhase / 32768.0f)) +
          (f32) * &obj->anim.rotZ);
     obj->anim.localPosX =
-        arwing->bobBlend * (arwing->bobXAmp * mathSinf(3.1415927f * (f32)(u32)arwing->bobXPhase / 32768.0f)) +
+        arwing->bobBlend * (arwing->bobXAmp * mathSinf(3.1415927f * (f32)(u32)arwing->bobXPhase / 32768.0f)) * FH_FRAME_SCALE() +
         obj->anim.localPosX;
     obj->anim.localPosY =
-        arwing->bobBlend * (arwing->bobYAmp * mathSinf(3.1415927f * (f32)(u32)arwing->bobYPhase / 32768.0f)) +
+        arwing->bobBlend * (arwing->bobYAmp * mathSinf(3.1415927f * (f32)(u32)arwing->bobYPhase / 32768.0f)) * FH_FRAME_SCALE() +
         obj->anim.localPosY;
-    arwing->bobRotZPhase = arwing->bobRotZRate * timeDelta + (f32)(u32)arwing->bobRotZPhase;
-    arwing->bobXPhase = arwing->bobXRate * timeDelta + (f32)(u32)arwing->bobXPhase;
-    arwing->bobYPhase = arwing->bobYRate * timeDelta + (f32)(u32)arwing->bobYPhase;
+    arwing->bobRotZPhase = FH_ISTEPF(arwing->bobRotZRate) + (f32)(u32)arwing->bobRotZPhase;
+    arwing->bobXPhase = FH_ISTEPF(arwing->bobXRate) + (f32)(u32)arwing->bobXPhase;
+    arwing->bobYPhase = FH_ISTEPF(arwing->bobYRate) + (f32)(u32)arwing->bobYPhase;
     arwarwing_clampToFlightBounds(obj, state);
 }
 
@@ -627,7 +683,7 @@ void arwarwing_emitDamageEffects(void* obj, ArwingState* state) {
     } pfx;
     spawnFlag = 0;
     if ((s8)arwing->health <= 4) {
-        if (arwing->damageEffectCounter++ % 2 != 0) {
+        if (FH_TICK() && arwing->damageEffectCounter++ % 2 != 0) {
             pfx.scale = 0.8f;
             pfx.posX = -0.0f;
             pfx.posY = -7.0f;
@@ -640,7 +696,7 @@ void arwarwing_emitDamageEffects(void* obj, ArwingState* state) {
             (*gPartfxInterface)->spawnObject(obj, ARWARWING_PARTFX_DAMAGE, &pfx.pad, 4, -1, &spawnFlag);
         }
     }
-    if ((s8)arwing->health <= 2) {
+    if (FH_TICK() && (s8)arwing->health <= 2) {
         pfx.scale = 0.85f;
         pfx.kind = 0xc0a;
         pfx.posX = 0.0f;
@@ -653,10 +709,15 @@ void arwarwing_emitDamageEffects(void* obj, ArwingState* state) {
 void arwarwing_handlePathDamage(GameObject* obj, ArwingState* state) {
     CurvesCollisionState* pathControl = &state->pathControl;
     int dmg;
+    f32 wanted[3];
 
+    wanted[0] = obj->anim.localPosX;
+    wanted[1] = obj->anim.localPosY;
+    wanted[2] = obj->anim.localPosZ;
     (*gPathControlInterface)->update((void*)obj, pathControl, timeDelta);
     (*gPathControlInterface)->apply((void*)obj, pathControl);
     (*gPathControlInterface)->advance((void*)obj, pathControl, timeDelta);
+    arwarwing_letThrough(obj, state, wanted);
 
     if (state->hitShake == 0 || state->mode == ARWING_MODE_DEAD) {
         dmg = (s8)pathControl->surfaceFlags;
@@ -701,8 +762,8 @@ void arwarwing_handlePathDamage(GameObject* obj, ArwingState* state) {
         CameraShake_Enable();
         CameraShake_SetOffset(15.0f);
     } else {
-        state->shakeYaw = 12816.0f * timeDelta + (f32) * (u16*)&state->shakeYaw;
-        state->shakePitch = 10304.0f * timeDelta + (f32) * (u16*)&state->shakePitch;
+        state->shakeYaw = FH_ISTEPF(12816.0f) + (f32) * (u16*)&state->shakeYaw;
+        state->shakePitch = FH_ISTEPF(10304.0f) + (f32) * (u16*)&state->shakePitch;
     }
 }
 
@@ -848,7 +909,7 @@ void arwarwing_updateRollAndEngine(GameObject* obj, ArwingState* state) {
 
     if (vec != NULL) {
         s16 flex;
-        state->wingFlexCur += 0.1f * (state->wingFlexTarget - state->wingFlexCur);
+        state->wingFlexCur += FH_LERP_K(0.1f) * (state->wingFlexTarget - state->wingFlexCur);
         flex = (s16)state->wingFlexCur;
         vec[5] = flex;
         vec[4] = flex;
@@ -1513,7 +1574,7 @@ void arwarwing_update(GameObject* obj) {
             obj->anim.flags = (s16)(obj->anim.flags | OBJANIM_FLAG_HIDDEN);
             spawnExplosion((GameObject*)obj, 100.0f, 1, 0, 1, 1, 0, 1, 0);
         }
-        state->rotZCur = lbl_803E6F6C * timeDelta + (f32)state->rotZCur;
+        state->rotZCur = FH_ISTEPF(lbl_803E6F6C) + (f32)state->rotZCur;
         obj->anim.rotZ = (s16)state->rotZCur;
         state->velY = state->velY - 0.1f * timeDelta;
         objMove((GameObject*)obj, state->velX * timeDelta, state->velY * timeDelta, state->velZ * timeDelta);
@@ -1529,7 +1590,7 @@ void arwarwing_update(GameObject* obj) {
             state->thrusterR->anim.flags |= OBJANIM_FLAG_HIDDEN;
         } else {
             state->thrusterL->anim.flags &= ~OBJANIM_FLAG_HIDDEN;
-            throttle = lbl_803E6FFC * timeDelta + (f32)(u32)state->thrusterL->anim.alpha;
+            throttle = FH_ISTEPF(lbl_803E6FFC) + (f32)(u32)state->thrusterL->anim.alpha;
             if (throttle > lbl_803E7000) {
                 throttle = lbl_803E7000;
             }
@@ -1606,6 +1667,10 @@ void arwarwing_init(GameObject* obj) {
     (*gPathControlInterface)->attachObject((void*)obj, pathControl);
     objAddObjectType(obj, PLAYER_VEHICLE_OBJGROUP);
     gArwing = obj;
+    sFhArwLastZ = obj->anim.localPosZ;
+    sFhArwBlocked = 0.0f;
+    sFhArwPassTime = 0.0f;
+    sFhArwHitsOff = 0;
     ObjHits_SetTargetMask(obj, 1);
     state->fullLoadout = 1;
     switch (obj->anim.mapEventSlot - 0x26) {

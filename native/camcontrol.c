@@ -561,6 +561,10 @@ void camcontrol_updateMoveAverage(CamcontrolCameraState* cameraState, ObjAnimCom
     f32 move3;
     f32 move4;
 
+    /* the history is the last five ticks, not the last five drawn frames */
+    if (gFhHighRate && !FH_TICK()) {
+        return;
+    }
     move1 = cameraState->focusMoveHistory[1];
     cameraState->focusMoveHistory[0] = move1;
     move2 = cameraState->focusMoveHistory[2];
@@ -783,12 +787,12 @@ void camcontrol_applyState(CamcontrolCameraState* camera) {
     gCamcontrolLetterboxYOffset = Camera_GetViewportYOffset();
     if ((int)gCamcontrolLetterboxYOffset != camera->letterboxTargetOffset) {
         if ((int)gCamcontrolLetterboxYOffset < camera->letterboxTargetOffset) {
-            gCamcontrolLetterboxYOffset = gCamcontrolLetterboxYOffset + camera->letterboxStep * (int)timeDelta;
+            gCamcontrolLetterboxYOffset = gCamcontrolLetterboxYOffset + (gFhHighRate ? fhIStepPhase((f32)camera->letterboxStep) : camera->letterboxStep * (int)timeDelta);
             if ((int)gCamcontrolLetterboxYOffset > camera->letterboxTargetOffset) {
                 gCamcontrolLetterboxYOffset = camera->letterboxTargetOffset;
             }
         } else {
-            gCamcontrolLetterboxYOffset = gCamcontrolLetterboxYOffset - camera->letterboxStep * (int)timeDelta;
+            gCamcontrolLetterboxYOffset = gCamcontrolLetterboxYOffset - (gFhHighRate ? fhIStepPhase((f32)camera->letterboxStep) : camera->letterboxStep * (int)timeDelta);
             if ((int)gCamcontrolLetterboxYOffset < camera->letterboxTargetOffset) {
                 gCamcontrolLetterboxYOffset = camera->letterboxTargetOffset;
             }
@@ -1071,7 +1075,7 @@ void camcontrol_updateTargetFeedback(void) {
         alphaScale = (alphaScale < 0.0f) ? 0.0f : ((alphaScale > 255.0f) ? 255.0f : alphaScale);
         reticle->alpha = alphaScale;
         gCamcontrolReticleSpin = CAMCONTROL_RETICLE_SPIN_STEP;
-        reticle->rotX = (s16)(1024.0f * timeDelta + (float)reticle->rotX);
+        reticle->rotX = (s16)(FH_ISTEPF(1024.0f) + (float)reticle->rotX);
         break;
     }
 }
@@ -1391,7 +1395,9 @@ void Camera_update(u8 framesThisStep) {
         gCamcontrolSavedFocusWorldX = focus->worldPosX;
         gCamcontrolSavedFocusWorldY = focus->worldPosY;
         gCamcontrolSavedFocusWorldZ = focus->worldPosZ;
-        camcontrol_updateMoveAverage(gCamcontrolCamera, focus);
+        if (FH_TICK()) {
+            camcontrol_updateMoveAverage(gCamcontrolCamera, focus);
+        }
         if (gCamcontrolCamera->overrideWorldPosPending != 0) {
             focus->worldPosX = gCamcontrolCamera->overrideWorldPos.x;
             focus->worldPosY = gCamcontrolCamera->overrideWorldPos.y;

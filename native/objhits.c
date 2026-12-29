@@ -1029,7 +1029,7 @@ void ObjHits_TickPriorityHitCooldowns(void) {
         base = (u8*)gObjHitsPriorityHitStates;
         workSlot = (ObjHitsPriorityWorkSlot*)(base + slotOffset);
         if (workSlot->active != 0) {
-            workSlot->active--;
+            workSlot->active -= gFhTickStep;
         }
         slotOffset = slotOffset + OBJHITS_PRIORITY_WORK_SLOT_SIZE;
         slotIndex++;
@@ -1089,7 +1089,7 @@ void ObjHitbox_UpdateRotatedBounds(ObjHitbox* hitbox, int advanceMatrix) {
         matrixFloatOffset = (transformState->activeMatrixIndex + 2) * OBJHITBOX_STATE_MATRIX_FLOAT_COUNT;
         setMatrixFromObjectPos((float*)transformState->matrices + matrixFloatOffset, &xform);
         if (transformState->resetFrames != 0) {
-            transformState->resetFrames--;
+            transformState->resetFrames -= gFhTickStep;
         }
     }
     return;
@@ -3040,6 +3040,96 @@ int ObjHits_RecordPositionHit(GameObject* obj, GameObject* hitObj, s8 priority, 
     return 1;
 }
 
+/*
+ * Standing contacts above 60 fps. An object's contact list is wiped after its own update on every drawn frame, and
+ * a character standing on it is put back only when this frame's fall step reaches the surface. At 60 the step is long
+ * enough every time. Above 60 it is a fraction of that, so the contact came and went between drawn frames and
+ * everything that asks "is someone standing on me" flickered. Here a contact made by a character (player, Tricky)
+ * lasts FH_CONTACT_HOLD_TICKS ticks after it was last seen. Other sources (balls, crates) keep the original
+ * per-frame report, since some objects count those. Nothing here runs at 60.
+ */
+#define FH_CONTACT_NOTE_COUNT 24
+#define FH_CONTACT_HOLD_TICKS 3
+typedef struct FhContactNote {
+    GameObject* obj;
+    GameObject* source;
+    u32 tick;
+} FhContactNote;
+int gFhContactHold = 1;
+static FhContactNote sFhContactNotes[FH_CONTACT_NOTE_COUNT];
+static u32 sFhContactTick;
+
+/* once per running (not time-stopped) object pass */
+void fhContactAdvance(void) {
+    sFhContactTick += gFhTickStep;
+}
+
+static void fhContactNote(GameObject* obj, GameObject* source) {
+    FhContactNote* slot = &sFhContactNotes[0];
+    int i;
+    if (source->anim.classId != 1 && source->anim.classId != 2) {
+        return;
+    }
+    for (i = 0; i < FH_CONTACT_NOTE_COUNT; i++) {
+        FhContactNote* n = &sFhContactNotes[i];
+        if (n->obj == obj && n->source == source) {
+            slot = n;
+            break;
+        }
+        if (n->obj == NULL) {
+            if (slot->obj != NULL) {
+                slot = n;
+            }
+        } else if (slot->obj != NULL && sFhContactTick - n->tick > sFhContactTick - slot->tick) {
+            slot = n;
+        }
+    }
+    slot->obj = obj;
+    slot->source = source;
+    slot->tick = sFhContactTick;
+}
+
+/* true while source counts as standing on obj */
+int fhContactHeld(GameObject* obj, GameObject* source) {
+    int i;
+    if (!gFhHighRate || !gFhContactHold) {
+        return 0;
+    }
+    for (i = 0; i < FH_CONTACT_NOTE_COUNT; i++) {
+        if (sFhContactNotes[i].obj == obj && sFhContactNotes[i].source == source) {
+            return sFhContactTick - sFhContactNotes[i].tick <= FH_CONTACT_HOLD_TICKS;
+        }
+    }
+    return 0;
+}
+
+/* after obj's contact list was wiped: put the held ones back */
+void fhContactRestore(GameObject* obj) {
+    ObjHitboxTransformState* st = obj->anim.hitboxTransformState;
+    int i;
+    if (!gFhHighRate || !gFhContactHold) {
+        return;
+    }
+    for (i = 0; i < FH_CONTACT_NOTE_COUNT; i++) {
+        FhContactNote* n = &sFhContactNotes[i];
+        if (n->obj == obj && sFhContactTick - n->tick <= FH_CONTACT_HOLD_TICKS &&
+            st->contactObjectCount < OBJHITBOX_CONTACT_OBJECT_COUNT) {
+            st->contactObjects[st->contactObjectCount++] = n->source;
+        }
+    }
+}
+
+/* the object's memory is about to be released */
+void fhContactForget(GameObject* obj) {
+    int i;
+    for (i = 0; i < FH_CONTACT_NOTE_COUNT; i++) {
+        if (sFhContactNotes[i].obj == obj || sFhContactNotes[i].source == obj) {
+            sFhContactNotes[i].obj = NULL;
+            sFhContactNotes[i].source = NULL;
+        }
+    }
+}
+
 void ObjHits_AddContactObject(GameObject* obj, GameObject* contactObj) {
     int contactObjectIndex;
     int contactObjectCount;
@@ -3049,6 +3139,9 @@ void ObjHits_AddContactObject(GameObject* obj, GameObject* contactObj) {
     transformState = obj->anim.hitboxTransformState;
     if (transformState == NULL) {
         return;
+    }
+    if (gFhHighRate && contactObj != NULL) {
+        fhContactNote(obj, contactObj);
     }
     contactObjectCount = transformState->contactObjectCount;
     if (contactObjectCount >= OBJHITBOX_CONTACT_OBJECT_COUNT) {

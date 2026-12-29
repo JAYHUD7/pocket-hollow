@@ -159,7 +159,7 @@ static void warpstone_updateDustEffects(GameObject* obj) {
     }
 
     if (state->dustEffectTimer < 120.0f) {
-        if ((f32)randomGetRange(0, 0x1E0) < state->dustEffectTimer / 2.0f) {
+        if (FH_TICK() && (f32)randomGetRange(0, 0x1E0) < state->dustEffectTimer / 2.0f) {
             (*gPartfxInterface)->spawnObject(player, WARPSTONE_DUST_PUFF_EFFECT, &effectParams, 2, -1, NULL);
         }
 
@@ -168,7 +168,7 @@ static void warpstone_updateDustEffects(GameObject* obj) {
     }
 
     if (state->dustEffectTimer < 360.0f) {
-        if ((f32)randomGetRange(0, 0x1E0) < state->dustEffectTimer / 3.0f) {
+        if (FH_TICK() && (f32)randomGetRange(0, 0x1E0) < state->dustEffectTimer / 3.0f) {
             (*gPartfxInterface)->spawnObject(player, WARPSTONE_DUST_PUFF_EFFECT, &effectParams, 2, -1, NULL);
         }
 
@@ -182,7 +182,7 @@ static void warpstone_updateDustEffects(GameObject* obj) {
     }
 
     if (state->dustEffectTimer < 420.0f) {
-        if ((f32)randomGetRange(0, 0x1E0) < state->dustEffectTimer / 2.0f) {
+        if (FH_TICK() && (f32)randomGetRange(0, 0x1E0) < state->dustEffectTimer / 2.0f) {
             (*gPartfxInterface)->spawnObject(player, WARPSTONE_DUST_PUFF_EFFECT, &effectParams, 2, -1, NULL);
         }
 

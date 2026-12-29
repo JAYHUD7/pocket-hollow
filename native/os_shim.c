@@ -36,6 +36,9 @@ BOOL OSRestoreInterrupts(BOOL level) {
 
 void OSPanic(const char* file, int line, const char* msg, ...) {
   fprintf(stderr, "[foxhollow] OSPanic %s:%d: %s\n", file, line, msg);
+#ifdef _WIN32
+  { extern void fhPcNote(const char* what, int stack); fhPcNote(file, 0); fhPcNote(msg, 1); }
+#endif
   abort();
 }
 

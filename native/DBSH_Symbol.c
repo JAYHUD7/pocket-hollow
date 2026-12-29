@@ -101,6 +101,13 @@ static int dbshSymbol_processAnimEvents(GameObject* obj, int unused, ObjSeqState
     if (state->partnerSymbol == NULL) {
         return 0;
     }
+    /* the loop below runs on tick frames only: keep a press seen on an in-between frame until then */
+    static u32 fhPressed;
+    if (gFhHighRate) {
+        extern u8 gFhForceAutoMashA;
+        gFhForceAutoMashA = 1;
+        fhPressed |= getButtonsJustPressedIfNotBusy(0);
+    }
     for (i = 0; i < framesThisStep; i++) {
         if (isGameTimerDisabled() != 0) {
             Sfx_PlayFromObject(obj, SFXTRIG_wp_iceywindlp16);
@@ -108,8 +115,9 @@ static int dbshSymbol_processAnimEvents(GameObject* obj, int unused, ObjSeqState
             state->flags |= DBSH_SYMBOL_SEQUENCE_INACTIVE;
             (*gObjectTriggerInterface)->yield(animUpdate, 0xBD);
         }
-        { extern u8 gFhForceAutoMashA; gFhForceAutoMashA = 1; }
-        buttons = getButtonsJustPressedIfNotBusy(0);
+        { extern u8 gFhForceAutoMashA; gFhForceAutoMashA = !gFhHighRate; }
+        buttons = gFhHighRate ? fhPressed : getButtonsJustPressedIfNotBusy(0);
+        fhPressed = 0;
         if ((buttons & PAD_BUTTON_A) != 0) {
             state->spinSpeed += 14.8f;
         }
@@ -142,7 +150,7 @@ static int dbshSymbol_processAnimEvents(GameObject* obj, int unused, ObjSeqState
             state->spinSpeed -= 1.6f;
         }
         if (ObjAnim_AdvanceCurrentMove(
-                player, ((f32)state->spinProgress - state->previousSpinProgress) / 7500.0f, timeDelta, NULL) != 0) {
+                player, ((f32)state->spinProgress - state->previousSpinProgress) / 7500.0f, (gFhHighRate ? 1.0f : timeDelta), NULL) != 0) {
             if (player->anim.currentMoveProgress < 0.0f) {
                 player->anim.currentMoveProgress =
                     1.0f + player->anim.currentMoveProgress;
@@ -151,7 +159,7 @@ static int dbshSymbol_processAnimEvents(GameObject* obj, int unused, ObjSeqState
         if (state->partnerSymbol != NULL) {
             if (ObjAnim_AdvanceCurrentMove(state->partnerSymbol,
                                            -((f32)state->spinProgress - state->previousSpinProgress) / 7500.0f,
-                                           timeDelta, NULL) != 0) {
+                                           (gFhHighRate ? 1.0f : timeDelta), NULL) != 0) {
                 f32 partnerProgress = state->partnerSymbol->anim.currentMoveProgress;
                 if (partnerProgress < 0.0f) {
                     state->partnerSymbol->anim.currentMoveProgress = 1.0f + partnerProgress;

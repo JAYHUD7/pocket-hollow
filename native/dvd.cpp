@@ -402,6 +402,11 @@ void finishCommand(DVDCommandBlock* block, s32 result, u32 transferred) {
   setCommandResult(block, stateForResult(result), transferred);
 }
 
+#ifdef _WIN32
+} // namespace
+extern "C" void fhPcFileRead(const void* data, unsigned size); // port/src/pc/fhpc_zlb.cpp
+namespace {
+#endif
 class DvdWorker {
 public:
   ~DvdWorker() { stop(); }
@@ -596,6 +601,11 @@ private:
 
   void process_command(DVDCommandBlock* block, bool deferCallback) {
     auto [result, transferred] = perform_command(block);
+#ifdef _WIN32
+    if (deferCallback && block->command != DVD_COMMAND_SEEK && result >= 0 && transferred != 0) {
+      fhPcFileRead(block->addr, transferred);
+    }
+#endif
     if (consume_active_cancel(block)) {
       result = DVD_RESULT_CANCELED;
       transferred = 0;

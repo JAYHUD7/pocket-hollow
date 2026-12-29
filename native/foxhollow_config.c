@@ -172,6 +172,11 @@ f32 fhConfigDisplayAspect(void) {
   }
 }
 
+/* PC launcher: settings changed before the game starts, read the environment again. */
+void fhConfigReload(void) {
+  sLoaded = 0;
+}
+
 int fhConfigFullscreen(void) {
   load();
   return sFullscreen;
@@ -185,6 +190,20 @@ int fhConfigVsync(void) {
 int fhConfigFrameLimit(void) {
   load();
   return sFrameLimit;
+}
+
+/* Exact frame period in ns (0 = 1 s / limit). Lets the limiter follow a display's real refresh rate (143.86 Hz, ...). */
+static long long sFramePeriodNs;
+long long fhConfigFramePeriodNs(void) {
+  load();
+  if (sFrameLimit <= 0) return 0;
+  return sFramePeriodNs > 0 ? sFramePeriodNs : 1000000000LL / sFrameLimit;
+}
+/* Live change from the PC menu / launcher. */
+void fhConfigSetFrameLimit(int limit, long long periodNs) {
+  load();
+  sFrameLimit = limit < 0 ? FH_DEFAULT_FRAME_LIMIT : limit;
+  sFramePeriodNs = periodNs > 0 ? periodNs : 0;
 }
 
 f32 fhConfigRenderScale(void) {
@@ -228,7 +247,11 @@ const char* fhConfigCachePath(void) {
 }
 
 #include <stdio.h>
-#define FH_AM_CFG_COUNT 40
+#ifdef _WIN32
+#include <SDL3/SDL_mutex.h>
+#include <SDL3/SDL_thread.h>
+#endif
+#define FH_AM_CFG_COUNT 42
 static int sAmCfg[FH_AM_CFG_COUNT];
 static unsigned int sAmPollTick;
 void fhConfigPollLive(void) {
@@ -272,6 +295,11 @@ int fhConfigCMenuBtn(void) { fhConfigPollLive(); return sAmCfg[2]; }
 int fhConfigFreeCamBtn(void) { fhConfigPollLive(); return sAmCfg[3]; }
 /* 360 cam turn speed in percent (Extra Options > Camera > 360° Cam Sensitivity, slot 39; 0 = Default). */
 int fhConfigCam360SensPct(void) { static const int k[] = {100, 50, 75, 125, 150, 200, 250, 300}; fhConfigPollLive(); int v = sAmCfg[39]; return (v >= 0 && v < 8) ? k[v] : 100; }
+/* PC visual extras: draw distance multiplier (percent) and high quality shadows. Defaults = the original game. */
+static int sFhDrawDistPct = 100, sFhShadowHigh = 0;
+void fhConfigSetEnhance(int drawDistPct, int shadowHigh) { sFhDrawDistPct = drawDistPct < 100 ? 100 : drawDistPct; sFhShadowHigh = shadowHigh != 0; }
+float fhConfigDrawDistScale(void) { return (float)sFhDrawDistPct / 100.0f; }
+int fhConfigShadowHigh(void) { return sFhShadowHigh; }
 int fhConfigFovBoost(void) { fhConfigPollLive(); return sAmCfg[4]; }
 int fhConfigInvertCamY(void) { fhConfigPollLive(); return sAmCfg[5]; }
 int fhConfigInvertCamX(void) { fhConfigPollLive(); return sAmCfg[6]; }
@@ -283,13 +311,13 @@ int fhConfigDebugOverlay(void) { fhConfigPollLive(); return sAmCfg[11]; }
 
 volatile int gFhR3Pressed = 0;
 volatile int gFhFreeCamActive = 0;
-#ifdef __ANDROID__
-#include <jni.h>
+#include "fh_jni_shim.h"
+#if 1
 JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeOnR3Pressed(JNIEnv* e, jclass c) { (void)e; (void)c; gFhR3Pressed = 1; }
 JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeSetFreeCamActive(JNIEnv* e, jclass c, jint v) { (void)e; (void)c; gFhFreeCamActive = v; }
 #endif
 volatile int gFhMoonHeld = 0;
-#ifdef __ANDROID__
+#if 1
 JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeSetMoonHeld(JNIEnv* e, jclass c, jint v) { (void)e; (void)c; gFhMoonHeld = v; }
 #endif
 
@@ -305,12 +333,12 @@ int fhConfigTakePendingScreenStyle(void) {
   sScreenStyle = v == 1 ? FH_SCREEN_STYLE_20X9 : (v == 2 ? FH_SCREEN_STYLE_NARROW : FH_SCREEN_STYLE_WIDE);
   return 1;
 }
-#ifdef __ANDROID__
+#if 1
 JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeSetScreenStyle(JNIEnv* e, jclass c, jint v) { (void)e; (void)c; sPendingScreenStyle = (v >= 0 && v <= 2) ? v : 0; }
 #endif
 static volatile int gFhDirectKrystal = -1;
 int fhConfigKrystalSwap(void) { if (gFhDirectKrystal >= 0) return gFhDirectKrystal; fhConfigPollLive(); return sAmCfg[12]; }
-#ifdef __ANDROID__
+#if 1
 JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeSetKrystalSwap(JNIEnv* e, jclass c, jint v) { (void)e; (void)c; gFhDirectKrystal = (v != 0) ? 1 : 0; }
 #endif
 
@@ -338,6 +366,43 @@ static void fhAchLoad(void) {
   if (fscanf(f, "%llx", &m) == 1) sAchBlocked = m;
   fclose(f);
 }
+#ifdef _WIN32
+/* Written by a short-lived thread, so the disk never holds up a frame. Each writer takes the newest text, in turn. */
+__declspec(dllimport) int __stdcall MoveFileExA(const char* from, const char* to, unsigned long flags);
+static SDL_Mutex* sAchLock;
+static char sAchText[512];
+static int SDLCALL fhAchWriter(void* arg) {
+  char p[1100], t[1100], text[sizeof(sAchText)];
+  (void)arg;
+  snprintf(p, sizeof(p), "%s/achievements.dat", sUserPath);
+  snprintf(t, sizeof(t), "%s/achievements.tmp", sUserPath);
+  SDL_LockMutex(sAchLock);
+  memcpy(text, sAchText, sizeof(text));
+  FILE* f = fopen(t, "w");
+  if (f) {
+    const int ok = fputs(text, f) >= 0;
+    if (fclose(f) == 0 && ok) MoveFileExA(t, p, 1 /* replace: plain rename() never overwrites on Windows */);
+  }
+  SDL_UnlockMutex(sAchLock);
+  return 0;
+}
+static void fhAchSave(void) {
+  char text[sizeof(sAchText)];
+  int n, i;
+  if (!sAchLoaded || !sHasUserPath) return;
+  if (!sAchLock) sAchLock = SDL_CreateMutex();
+  n = snprintf(text, sizeof(text), "%llx", sAchMask);
+  for (i = 0; i < FH_ACH_COUNTER_COUNT; i++) n += snprintf(text + n, sizeof(text) - n, " %d", sAchCounters[i]);
+  snprintf(text + n, sizeof(text) - n, " %llx\n", sAchBlocked);
+  SDL_LockMutex(sAchLock);
+  memcpy(sAchText, text, sizeof(text));
+  SDL_UnlockMutex(sAchLock);
+  SDL_Thread* th = SDL_CreateThread(fhAchWriter, "achievements", NULL);
+  if (th) SDL_DetachThread(th);
+  else fhAchWriter(NULL);
+  sAchDirty = 0;
+}
+#else
 static void fhAchSave(void) {
   if (!sAchLoaded || !sHasUserPath) return;
   char p[1100], t[1100];
@@ -353,6 +418,7 @@ static void fhAchSave(void) {
   rename(t, p);
   sAchDirty = 0;
 }
+#endif
 int fhAchIsUnlocked(int id) {
   fhAchLoad();
   if (id < 0 || id >= 64) return 0;
@@ -411,7 +477,7 @@ static volatile int sGyroOn, sGyroInvX, sGyroInvY;
 static volatile float sGyroYaw, sGyroPitch, sGyroFullDeg = 20.0f;
 static float sGyroRefYaw, sGyroRefPitch;
 static double sGyroLastQuery;
-#ifdef __ANDROID__
+#if 1
 JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeSetGyro(JNIEnv* e, jclass c, jint on, jfloat yaw,
                                                                                jfloat pitch, jfloat fullDeg) {
   (void)e; (void)c;
@@ -425,9 +491,15 @@ JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeSetGyr
 #endif
 extern unsigned int getNewInputs(int port);
 static double fhNowSec(void) {
+#ifdef _WIN32
+  struct timespec ts;
+  timespec_get(&ts, TIME_UTC);
+  return (double)ts.tv_sec + ts.tv_nsec * 1e-9;
+#else
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
   return (double)ts.tv_sec + ts.tv_nsec * 1e-9;
+#endif
 }
 static float fhGyroAxis(float angle, float* ref, float full) {
   float off = (angle - *ref) / full;

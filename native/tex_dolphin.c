@@ -12,6 +12,7 @@
 #include "main/asset_load.h"
 #include "game/objects/object.h"
 #include "main/gameloop.h"
+#include "main/frame_timing.h"
 #include "sys/objects.h"
 #include "main/mm.h"
 #include "main/model_light.h"
@@ -1226,10 +1227,10 @@ void renderGlows(void)
                     occ++;
             }
             fade = (f32)(u32)occ / 5.0f - gSunFlareFade;
-            if (fade > 0.0125f)
-                fade = 0.0125f;
-            else if (fade < -0.0125f)
-                fade = -0.0125f;
+            if (fade > 0.0125f * FH_FRAME_SCALE())
+                fade = 0.0125f * FH_FRAME_SCALE();
+            else if (fade < -0.0125f * FH_FRAME_SCALE())
+                fade = -0.0125f * FH_FRAME_SCALE();
             gSunFlareFade = gSunFlareFade + fade;
             sunDot = sunDot * gSunFlareFade;
             if (sunDot > 0.0f)
@@ -1729,7 +1730,11 @@ static void mapBlockUnpackFile(MapBlockData* block, u8* raw, u32 rawOffset, u32 
     fhSwapU16Array((u8*)block + (uintptr_t)block->vertexTexCoords, (u32)block->texCoordCount * 2);
 }
 
+#ifdef __ANDROID__
 #include <android/log.h>
+#else
+#define __android_log_print(prio, tag, ...) ((void)0)
+#endif
 #include <zlib.h>
 #include <stdio.h>
 #include <stdlib.h>

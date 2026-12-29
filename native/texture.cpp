@@ -20,6 +20,32 @@
 #include <tracy/Tracy.hpp>
 #include <webgpu/webgpu_cpp.h>
 
+#include <chrono>
+#include <cstdio>
+#include <string>
+#include <vector>
+namespace aurora::gfx {
+// Diagnostic (FOXHOLLOW_TEXLOG=1): how many GPU textures of each kind get created, printed every 2 s.
+void fh_texlog(const char* kind, const char* label, uint32_t w, uint32_t h) {
+  static const bool on = [] { const char* e = std::getenv("FOXHOLLOW_TEXLOG"); return e && e[0] == '1'; }();
+  if (!on) return;
+  struct Row { std::string name; uint32_t n; uint64_t px; uint32_t w, h; };
+  static std::vector<Row> rows;
+  static auto last = std::chrono::steady_clock::now();
+  std::string name = std::string(kind) + ":" + (label ? label : "?");
+  bool hit = false;
+  for (auto& r : rows) if (r.name == name) { r.n++; r.px += uint64_t(w) * h; r.w = w; r.h = h; hit = true; break; }
+  if (!hit) rows.push_back({name, 1, uint64_t(w) * h, w, h});
+  const auto now = std::chrono::steady_clock::now();
+  if (now - last > std::chrono::seconds(2)) {
+    last = now;
+    for (auto& r : rows) std::fprintf(stderr, "[texlog] %-44s n=%u MB=%.1f last=%ux%u\n", r.name.c_str(), r.n, r.px * 4.0 / 1048576.0, r.w, r.h);
+    std::fflush(stderr);
+    rows.clear();
+  }
+}
+} // namespace aurora::gfx
+
 namespace aurora::gfx {
 using webgpu::g_device;
 using webgpu::g_queue;
@@ -102,6 +128,7 @@ u16 wgpu_aniso(GXAnisotropy aniso) {
 
 TextureHandle new_static_texture_2d(uint32_t width, uint32_t height, uint32_t mips, u32 format, ArrayRef<uint8_t> data,
                                     bool tlut, const char* label) noexcept {
+  fh_texlog("static", label, width, height);
   ZoneScoped;
 
   auto handle = new_dynamic_texture_2d(width, height, mips, format, label);
@@ -160,6 +187,7 @@ TextureHandle new_static_texture_2d(uint32_t width, uint32_t height, uint32_t mi
 
 TextureHandle new_dynamic_texture_2d(uint32_t width, uint32_t height, uint32_t mips, u32 gxFormat,
                                      const char* label) noexcept {
+  fh_texlog("dynamic", label, width, height);
   ZoneScopedS(3);
   const auto wgpuFormat = to_wgpu(gxFormat);
   const wgpu::Extent3D size{
@@ -194,6 +222,7 @@ TextureHandle new_dynamic_texture_2d(uint32_t width, uint32_t height, uint32_t m
 }
 
 TextureHandle new_render_texture(uint32_t width, uint32_t height, u32 gxFormat, const char* label) noexcept {
+  fh_texlog("render", label, width, height);
   ZoneScoped;
 
   const auto wgpuFormat = webgpu::g_graphicsConfig.surfaceConfiguration.format;
@@ -227,6 +256,7 @@ TextureHandle new_render_texture(uint32_t width, uint32_t height, u32 gxFormat, 
 }
 
 TextureHandle new_conv_texture(uint32_t width, uint32_t height, u32 gxFormat, const char* label) noexcept {
+  fh_texlog("conv", label, width, height);
   ZoneScoped;
 
   const auto wgpuFormat = to_wgpu(gxFormat);

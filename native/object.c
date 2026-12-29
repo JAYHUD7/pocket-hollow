@@ -252,9 +252,9 @@ void Obj_TickModelColorFadeRecursive(GameObject* obj) {
     int i;
 
     if ((obj->colorFadeFlags & OBJ_COLOR_FADE_FLAG_INCREASING) != 0) {
-        alpha = obj->colorFadeAlpha + 12.0f * timeDelta;
+        alpha = obj->colorFadeAlpha + FH_ISTEPF(12.0f);
     } else {
-        alpha = obj->colorFadeAlpha - 12.0f * timeDelta;
+        alpha = obj->colorFadeAlpha - FH_ISTEPF(12.0f);
     }
 
     if (alpha < 0.0f) {
@@ -373,7 +373,7 @@ void Obj_StartModelFadeIn(GameObject* obj, int frames) {
     }
     if ((obj->anim.modelInstance->effectFlags & 1) != 0) {
         if (obj->fadeCounter < fadeLimit) {
-            obj->fadeCounter++;
+            obj->fadeCounter += gFhTickStep;
             Obj_SetModelColorFadeRecursive(obj, 0x1e, 0xa0, 0xff, 0xff, 0);
         }
         if (obj->fadeCounter == fadeLimit) {
@@ -1662,6 +1662,10 @@ ObjPlacement* Obj_AllocObjectSetup(int size, int type) {
     p->size = size;
     return p;
 }
+static void fhHitAccForget(GameObject* obj);
+void fhContactForget(GameObject* obj);
+void fhContactRestore(GameObject* obj);
+void fhContactAdvance(void);
 static void objFreeObjdef(u8* obj, int flag) {
     GameObject* defs[40];
     void (*cb)(u8*);
@@ -1678,6 +1682,8 @@ static void objFreeObjdef(u8* obj, int flag) {
     int modelCount;
     int group;
 
+    fhHitAccForget((GameObject*)obj);
+    fhContactForget((GameObject*)obj);
     if (*(u8*)&((GameObject*)obj)->contactRefCount != 0) {
         ObjContact_RemoveObjectCallbacks((GameObject*)obj);
     }
@@ -2078,6 +2084,320 @@ void ObjAnim_LoadMoveEvents(u8* obj, int dummy, ObjAnimEventTable* eventTable, u
     }
 }
 
+/*
+ * Hit reports above 60 fps.
+ * At 60 the hits recorded by ObjHits_Update are seen by that tick's hitDetect callback and by the next tick's
+ * update, which then clears them: one report per tick of contact. Above 60 the same code would report a contact on
+ * every drawn frame (2x/4x the damage, toggles and counts). Here the reports of the in-between frames are collected
+ * per object and handed over on the tick frame, so update and hitDetect callbacks get each tick's hits once, on a
+ * tick frame, and none is lost. Both callbacks of a tick frame get the same set (the hits recorded since the tick
+ * frame before), update first: an object that frees itself on a hit does so after the other side has read it.
+ * Reports that name an object whose memory is released before the hand-over are dropped (fhHitAccForget).
+ * Nothing here runs at 60. gFhHitTickDelivery = 0 switches it off.
+ */
+#define FH_HIT_ACC_CAPACITY 64
+
+typedef struct FhHitSet {
+    int count;
+    uintptr_t lastHitObject;
+    s8 sphereIndices[OBJHITS_PRIORITY_HIT_COUNT];
+    s8 priorities[OBJHITS_PRIORITY_HIT_COUNT];
+    u8 hitVolumes[OBJHITS_PRIORITY_HIT_COUNT];
+    uintptr_t hitObjects[OBJHITS_PRIORITY_HIT_COUNT];
+    f32 hitPosX[OBJHITS_PRIORITY_HIT_COUNT];
+    f32 hitPosY[OBJHITS_PRIORITY_HIT_COUNT];
+    f32 hitPosZ[OBJHITS_PRIORITY_HIT_COUNT];
+} FhHitSet;
+
+typedef struct FhHitAcc {
+    ObjHitsPriorityState* state;
+    u32 tick;        /* gFhTickNo when a report was last collected */
+    u32 deliverTick; /* gFhTickNo for which hdDeliver was filled */
+    FhHitSet update;    /* collected for the next tick frame's update */
+    FhHitSet hitDetect; /* collected for the next tick frame's hitDetect */
+    FhHitSet hdDeliver; /* what this tick frame's hitDetect callbacks see */
+} FhHitAcc;
+
+typedef struct FhHitHide {
+    ObjHitsPriorityState* state[2];
+    FhHitSet saved[2];
+    int mode[2];
+} FhHitHide;
+
+int gFhHitTickDelivery = 1;
+static FhHitAcc sFhHitAcc[FH_HIT_ACC_CAPACITY];
+static int sFhHitAccCount;
+
+static FhHitAcc* fhHitAccFind(ObjHitsPriorityState* st, int create) {
+    FhHitAcc* acc;
+    int i;
+    for (i = 0; i < sFhHitAccCount; i++) {
+        if (sFhHitAcc[i].state == st) {
+            return &sFhHitAcc[i];
+        }
+    }
+    if (!create || sFhHitAccCount >= FH_HIT_ACC_CAPACITY) {
+        return NULL;
+    }
+    acc = &sFhHitAcc[sFhHitAccCount++];
+    acc->state = st;
+    acc->tick = gFhTickNo;
+    acc->deliverTick = 0;
+    acc->update.count = 0;
+    acc->update.lastHitObject = 0;
+    acc->hitDetect.count = 0;
+    acc->hitDetect.lastHitObject = 0;
+    acc->hdDeliver.count = 0;
+    acc->hdDeliver.lastHitObject = 0;
+    return acc;
+}
+
+static void fhHitSetForget(FhHitSet* set, uintptr_t obj) {
+    int i;
+    int j;
+    if (set->lastHitObject == obj) {
+        set->lastHitObject = 0;
+    }
+    if (set->count > OBJHITS_PRIORITY_HIT_COUNT) {
+        set->count = OBJHITS_PRIORITY_HIT_COUNT;
+    }
+    for (i = 0; i < set->count;) {
+        if (set->hitObjects[i] != obj) {
+            i++;
+            continue;
+        }
+        for (j = i; j + 1 < set->count; j++) {
+            set->sphereIndices[j] = set->sphereIndices[j + 1];
+            set->priorities[j] = set->priorities[j + 1];
+            set->hitVolumes[j] = set->hitVolumes[j + 1];
+            set->hitObjects[j] = set->hitObjects[j + 1];
+            set->hitPosX[j] = set->hitPosX[j + 1];
+            set->hitPosY[j] = set->hitPosY[j + 1];
+            set->hitPosZ[j] = set->hitPosZ[j + 1];
+        }
+        set->count--;
+    }
+}
+
+/* The object's memory is about to be released: drop what was collected for it and every report that names it. */
+static void fhHitAccForget(GameObject* obj) {
+    int i;
+    for (i = 0; i < sFhHitAccCount;) {
+        FhHitAcc* acc = &sFhHitAcc[i];
+        if (acc->state == (ObjHitsPriorityState*)obj->anim.hitReactState) {
+            *acc = sFhHitAcc[--sFhHitAccCount];
+            continue;
+        }
+        fhHitSetForget(&acc->update, (uintptr_t)obj);
+        fhHitSetForget(&acc->hitDetect, (uintptr_t)obj);
+        fhHitSetForget(&acc->hdDeliver, (uintptr_t)obj);
+        i++;
+    }
+}
+
+/* End of a tick frame: its passes have used what was collected, so entries with nothing new are dropped. */
+static void fhHitAccCompact(void) {
+    int i;
+    for (i = 0; i < sFhHitAccCount;) {
+        FhHitAcc* acc = &sFhHitAcc[i];
+        if ((acc->update.count == 0 && acc->update.lastHitObject == 0 && acc->hitDetect.count == 0 &&
+             acc->hitDetect.lastHitObject == 0) ||
+            acc->tick + 1 < gFhTickNo) {
+            *acc = sFhHitAcc[--sFhHitAccCount];
+            continue;
+        }
+        i++;
+    }
+}
+
+static void fhHitSetSnapshot(FhHitSet* set, const ObjHitsPriorityState* st) {
+    int i;
+    set->count = st->priorityHitCount;
+    set->lastHitObject = st->lastHitObject;
+    for (i = 0; i < OBJHITS_PRIORITY_HIT_COUNT; i++) {
+        set->sphereIndices[i] = st->sphereIndices[i];
+        set->priorities[i] = st->priorities[i];
+        set->hitVolumes[i] = st->hitVolumes[i];
+        set->hitObjects[i] = st->hitObjects[i];
+        set->hitPosX[i] = st->hitPosX[i];
+        set->hitPosY[i] = st->hitPosY[i];
+        set->hitPosZ[i] = st->hitPosZ[i];
+    }
+}
+
+static void fhHitSetStore(const FhHitSet* set, ObjHitsPriorityState* st) {
+    int i;
+    st->priorityHitCount = set->count;
+    st->lastHitObject = set->lastHitObject;
+    for (i = 0; i < OBJHITS_PRIORITY_HIT_COUNT; i++) {
+        st->sphereIndices[i] = set->sphereIndices[i];
+        st->priorities[i] = set->priorities[i];
+        st->hitVolumes[i] = set->hitVolumes[i];
+        st->hitObjects[i] = set->hitObjects[i];
+        st->hitPosX[i] = set->hitPosX[i];
+        st->hitPosY[i] = set->hitPosY[i];
+        st->hitPosZ[i] = set->hitPosZ[i];
+    }
+}
+
+/* Same rule as ObjHits_RecordObjectHit: one entry per hit object, the lower priority value wins, full means dropped. */
+static void fhHitSetAdd(FhHitSet* set, const FhHitSet* src) {
+    int n = src->count;
+    int i;
+    int j;
+    if (n > OBJHITS_PRIORITY_HIT_COUNT) {
+        n = OBJHITS_PRIORITY_HIT_COUNT;
+    }
+    if (set->count > OBJHITS_PRIORITY_HIT_COUNT) {
+        set->count = OBJHITS_PRIORITY_HIT_COUNT;
+    }
+    if (set->count < 0) {
+        set->count = 0;
+    }
+    for (i = 0; i < n; i++) {
+        for (j = 0; j < set->count; j++) {
+            if (set->hitObjects[j] == src->hitObjects[i]) {
+                break;
+            }
+        }
+        if (j < set->count) {
+            if (!(set->priorities[j] > src->priorities[i])) {
+                continue;
+            }
+        } else {
+            if (set->count >= OBJHITS_PRIORITY_HIT_COUNT) {
+                continue;
+            }
+            set->count++;
+        }
+        set->sphereIndices[j] = src->sphereIndices[i];
+        set->priorities[j] = src->priorities[i];
+        set->hitVolumes[j] = src->hitVolumes[i];
+        set->hitObjects[j] = src->hitObjects[i];
+        set->hitPosX[j] = src->hitPosX[i];
+        set->hitPosY[j] = src->hitPosY[i];
+        set->hitPosZ[j] = src->hitPosZ[i];
+    }
+    if (src->lastHitObject != 0) {
+        set->lastHitObject = src->lastHitObject;
+    }
+}
+
+/* Before an object's update: in-between frames keep the reports for the tick frame, which gets them all. */
+static void fhHitUpdateBegin(ObjHitsPriorityState* st) {
+    FhHitAcc* acc;
+    FhHitSet live;
+    FhHitSet merged;
+    if (st == NULL) {
+        return;
+    }
+    if (!FH_TICK()) {
+        if (st->priorityHitCount == 0 && st->lastHitObject == 0) {
+            return;
+        }
+        acc = fhHitAccFind(st, 1);
+        if (acc == NULL) {
+            return;
+        }
+        fhHitSetSnapshot(&live, st);
+        fhHitSetAdd(&acc->update, &live);
+        acc->tick = gFhTickNo;
+        st->priorityHitCount = 0;
+        st->lastHitObject = 0;
+        return;
+    }
+    acc = fhHitAccFind(st, 0);
+    if (acc == NULL || (acc->update.count == 0 && acc->update.lastHitObject == 0)) {
+        return;
+    }
+    fhHitSetSnapshot(&live, st);
+    merged = acc->update;
+    fhHitSetAdd(&merged, &live);
+    fhHitSetStore(&merged, st);
+    acc->update.count = 0;
+    acc->update.lastHitObject = 0;
+}
+
+static void fhHitDetectBeginState(ObjHitsPriorityState* st, FhHitHide* hide, int slot) {
+    FhHitAcc* acc;
+    int hasLive;
+    hide->state[slot] = st;
+    hide->mode[slot] = 0;
+    if (st == NULL) {
+        return;
+    }
+    hasLive = st->priorityHitCount != 0 || st->lastHitObject != 0;
+    acc = fhHitAccFind(st, hasLive);
+    if (acc == NULL) {
+        return;
+    }
+    fhHitSetSnapshot(&hide->saved[slot], st);
+    if (FH_TICK() && acc->deliverTick != gFhTickNo) {
+        acc->hdDeliver = acc->hitDetect;
+        acc->hitDetect.count = 0;
+        acc->hitDetect.lastHitObject = 0;
+        acc->deliverTick = gFhTickNo;
+    }
+    if (hasLive) {
+        fhHitSetAdd(&acc->hitDetect, &hide->saved[slot]);
+        acc->tick = gFhTickNo;
+    }
+    if (FH_TICK()) {
+        fhHitSetStore(&acc->hdDeliver, st);
+        hide->mode[slot] = 2;
+    } else {
+        st->priorityHitCount = 0;
+        st->lastHitObject = 0;
+        hide->mode[slot] = 1;
+    }
+}
+
+extern void enemy_hitDetect(GameObject* obj);
+/* Around an object's hitDetect callback. The object's own reports and those of its first child (its weapon) are
+ * the ones Obj_UpdateObject clears, so they are the ones handled here. */
+static void fhHitDetectBegin(GameObject* obj, FhHitHide* hide) {
+    ObjHitsPriorityState* own = (ObjHitsPriorityState*)obj->anim.hitReactState;
+    ObjHitsPriorityState* child = NULL;
+    if (obj->childObjs[0] != NULL) {
+        child = (ObjHitsPriorityState*)((GameObject*)obj->childObjs[0])->anim.hitReactState;
+        if (child == own) {
+            child = NULL;
+        }
+    }
+    hide->mode[0] = 0;
+    hide->mode[1] = 0;
+    if (obj->anim.romDefNo == 0 || obj->anim.romDefNo == 0x1f) {
+        /* The player's callback only closes the swing that landed (suppressOutgoingHits, which hit window it was).
+         * That has to happen on the drawn frame of the hit: a tick later the swing has already hit a second time, and
+         * the enemy reads the previous swing's strength. The enemy still gets the hit once, on its tick frame. */
+        return;
+    }
+    if (obj->anim.dll != NULL && (void*)(*obj->anim.dll)->hitDetect == (void*)enemy_hitDetect &&
+        ((own != NULL && own->lastHitObject != 0) || (child != NULL && child->lastHitObject != 0)) && own != NULL) {
+        own->suppressOutgoingHits = 1; /* same for an enemy's own attack */
+    }
+    fhHitDetectBeginState(own, hide, 0);
+    fhHitDetectBeginState(child, hide, 1);
+}
+
+/* After the callback the reports of this drawn frame go back, for the next update to collect. */
+static void fhHitDetectEnd(FhHitHide* hide) {
+    int slot;
+    for (slot = 0; slot < 2; slot++) {
+        ObjHitsPriorityState* st = hide->state[slot];
+        if (hide->mode[slot] == 1 && (st->priorityHitCount != 0 || st->lastHitObject != 0)) {
+            FhHitSet added;
+            FhHitSet merged;
+            fhHitSetSnapshot(&added, st);
+            merged = hide->saved[slot];
+            fhHitSetAdd(&merged, &added);
+            fhHitSetStore(&merged, st);
+        } else if (hide->mode[slot] != 0) {
+            fhHitSetStore(&hide->saved[slot], st);
+        }
+    }
+}
+
 void Obj_UpdateObject(GameObject* obj) {
     ObjAnimComponent* object;
     u8* t;
@@ -2087,6 +2407,7 @@ void Obj_UpdateObject(GameObject* obj) {
     if (obj->objectFlags & OBJECT_FLAG_FREED) {
         return;
     }
+    FH_LIST_STEP("object update", object->romDefNo);
     if (gObjUpdateFlags & 1) {
         switch (object->romDefNo) {
         case OBJECT_SEQID_SABRE:
@@ -2134,7 +2455,7 @@ void Obj_UpdateObject(GameObject* obj) {
     obj->externalVelY = object->velocityY;
     obj->externalVelZ = object->velocityZ;
     if (obj->colorFadeFlags != 0 && obj->ownerObj == NULL && (obj->colorFadeFlags & OBJ_COLOR_FADE_FLAG_FROZEN)) {
-        obj->colorFadeFrames = (s16)((f32)obj->colorFadeFrames - timeDelta);
+        obj->colorFadeFrames = (s16)((f32)obj->colorFadeFrames - FH_TICK_TIME_DELTA());
         if (obj->colorFadeFrames <= 0) {
             obj->colorFadeFrames = 0;
             obj->colorFadeFlags &= ~OBJ_COLOR_FADE_FLAG_FROZEN;
@@ -2146,6 +2467,12 @@ void Obj_UpdateObject(GameObject* obj) {
             cb(obj, 0x7fc, NULL, 0x32, NULL);
             Sfx_PlayFromObject(obj, SFXTRIG_barrel_bounce1);
         }
+    }
+    if (gFhHighRate && gFhHitTickDelivery && object->hitReactState != NULL) {
+        if (obj->childObjs[0] != NULL) {
+            fhHitUpdateBegin((ObjHitsPriorityState*)((GameObject*)obj->childObjs[0])->anim.hitReactState);
+        }
+        fhHitUpdateBegin((ObjHitsPriorityState*)object->hitReactState);
     }
     if ((obj->objectFlags & OBJECT_OBJFLAG_UPDATE_DISABLED) == 0) {
         do {
@@ -2179,6 +2506,7 @@ void Obj_UpdateObject(GameObject* obj) {
     }
     if (obj->anim.hitboxTransformState != NULL) {
         obj->anim.hitboxTransformState->contactObjectCount = 0;
+        fhContactRestore(obj);
     }
 }
 
@@ -3026,6 +3354,8 @@ void Obj_UpdateAllObjects(u8 flags) {
     int count2;
     ObjHitsPriorityState* t;
     ObjectHitDetectCallback cb;
+    FhHitHide fhHitHide;
+    int fhHide;
 
     updateFlags = flags;
     gObjUpdateFlags = updateFlags;
@@ -3033,6 +3363,7 @@ void Obj_UpdateAllObjects(u8 flags) {
     timeStop = updateFlags & 1;
     if (timeStop == 0) {
         trackTickDynamicSlotCooldowns();
+        fhContactAdvance();
     }
     Obj_UpdateModelBlendStates();
     ObjHitReact_ResetActiveObjects(gObjCount);
@@ -3070,10 +3401,19 @@ void Obj_UpdateAllObjects(u8 flags) {
         Obj_UpdateObject(((GameObject*)obj2)->childObjs[0]);
     }
     if (timeStop == 0) {
+        FH_LIST_STEP("ObjHits_Update", 0);
         ObjHits_Update(gObjCount);
         obj3 = gObjUpdateList.head;
         for (; obj3 != 0; obj3 = *(uintptr_t*)(obj3 + off)) {
             if ((((GameObject*)obj3)->objectFlags & OBJECT_OBJFLAG_HITDETECT_DISABLED) == 0) {
+                FH_LIST_STEP("object hitDetect", ((GameObject*)obj3)->anim.romDefNo);
+                fhHide = 0;
+                if (gFhHighRate && gFhHitTickDelivery && ((GameObject*)obj3)->anim.hitReactState != NULL &&
+                    (((GameObject*)obj3)->anim.romDefNo == 0 || ((GameObject*)obj3)->anim.romDefNo == 0x1f ||
+                     (((GameObject*)obj3)->anim.dll != 0 && (*((GameObject*)obj3)->anim.dll)->hitDetect != NULL))) {
+                    fhHitDetectBegin((GameObject*)obj3, &fhHitHide);
+                    fhHide = 1;
+                }
                 switch (((GameObject*)obj3)->anim.romDefNo) {
                 case 0:
                 case 0x1f:
@@ -3090,6 +3430,9 @@ void Obj_UpdateAllObjects(u8 flags) {
                     cb((GameObject*)obj3);
                     break;
                 }
+                if (fhHide) {
+                    fhHitDetectEnd(&fhHitHide);
+                }
                 Obj_GetWorldPosition((GameObject*)obj3, &((GameObject*)obj3)->anim.worldPosX,
                                      &((GameObject*)obj3)->anim.worldPosY, &((GameObject*)obj3)->anim.worldPosZ);
             }
@@ -3100,6 +3443,12 @@ void Obj_UpdateAllObjects(u8 flags) {
             ((GameObject*)((GameObject*)obj2)->childObjs[0])->anim.parent = ((GameObject*)obj2)->anim.parent;
             child = (uintptr_t)((GameObject*)obj2)->childObjs[0];
             if ((((GameObject*)child)->objectFlags & OBJECT_OBJFLAG_HITDETECT_DISABLED) == 0) {
+                FH_LIST_STEP("child hitDetect", ((GameObject*)child)->anim.romDefNo);
+                fhHide = 0;
+                if (gFhHighRate && gFhHitTickDelivery && ((GameObject*)child)->anim.hitReactState != NULL) {
+                    fhHitDetectBegin((GameObject*)child, &fhHitHide);
+                    fhHide = 1;
+                }
                 do {
                     switch (((GameObject*)child)->anim.romDefNo) {
                     case 0:
@@ -3120,19 +3469,37 @@ void Obj_UpdateAllObjects(u8 flags) {
                     Obj_GetWorldPosition((GameObject*)child, &((GameObject*)child)->anim.worldPosX,
                                          &((GameObject*)child)->anim.worldPosY, &((GameObject*)child)->anim.worldPosZ);
                 } while (0);
+                if (fhHide) {
+                    fhHitDetectEnd(&fhHitHide);
+                }
             }
         }
+        FH_LIST_STEP("waterfx", 0);
         (*gWaterfxInterface)->runFrame(framesThisStep);
     }
     if ((updateFlags & 2) == 0) {
+        FH_LIST_STEP("modgfx", 0);
         (*gModgfxInterface)->updateActiveEffects();
+        FH_LIST_STEP("expgfx", 0);
         (*gExpgfxInterface)->updateFrameState(0, framesThisStep);
     }
     if (timeStop == 0) {
         ObjHits_TickPriorityHitCooldowns();
+        FH_LIST_STEP("sequence run", 0);
         (*gObjectTriggerInterface)->run();
+        FH_LIST_STEP("sequence camera", 0);
         (*gObjectTriggerInterface)->updateCamera();
+        FH_LIST_STEP("camera", 0);
         (*gCameraInterface)->update(framesThisStep);
+    }
+    FH_LIST_STEP("after objects", 0);
+    /* collected hit reports are used up by the tick frame's passes: drop the entries that hold nothing new */
+    if (sFhHitAccCount != 0) {
+        if (!gFhHighRate || !gFhHitTickDelivery) {
+            sFhHitAccCount = 0;
+        } else if (FH_TICK() && timeStop == 0) {
+            fhHitAccCompact();
+        }
     }
 }
 

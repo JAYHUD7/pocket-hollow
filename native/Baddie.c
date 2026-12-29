@@ -395,6 +395,8 @@ void baddie_updateWhileFrozen(GameObject* obj, u8* state, u8 fromHit)
     u32 hitCount;
     u32 hitEffects;
     u16 hitStun;
+    int healthBefore;
+    int oneHit;
 
     player = Obj_GetPlayerObject();
     colors = gTrickyFrozenFxColors;
@@ -506,6 +508,17 @@ void baddie_updateWhileFrozen(GameObject* obj, u8* state, u8 fromHit)
                 sector = (u32)(u16)diff >> 13;
                 hDist = sqrtf(dp[0] * dp[0] + dp[2] * dp[2]);
                 vDist = sqrtf(dp[1] * dp[1]);
+                /* One-Hit Kills: regular enemies only (General Scales shares this code), and only for hits that really
+                 * hurt, so blocks and shields still work. */
+                healthBefore = ((EnemyState*)state)->current;
+                oneHit = hitCount != 0 && fhConfigAmValue(FH_MOD_ONE_HIT_KILL) != 0 &&
+                         obj->anim.romDefNo != ENEMY_BOSSGENERAL_OBJ && attacker != NULL &&
+                         attacker->anim.classId != 0x1c &&
+                         (attacker->ownerObj == NULL || attacker->ownerObj->anim.classId != 0x1c);
+                if (oneHit)
+                {
+                    hitCount = 10000;
+                }
                 switch (obj->anim.romDefNo)
                 {
                 case 0x11:
@@ -582,6 +595,10 @@ void baddie_updateWhileFrozen(GameObject* obj, u8* state, u8 fromHit)
                     battleDroidUpdateWhileFrozen(obj, (EnemyState*)state, attacker, hit, hitArg, hitCount, &hitPos,
                                                  sector);
                     break;
+                }
+                if (oneHit && ((EnemyState*)state)->current < healthBefore)
+                {
+                    ((EnemyState*)state)->current = 0;
                 }
             }
         }
@@ -665,7 +682,7 @@ void baddie_updateWhileFrozen(GameObject* obj, u8* state, u8 fromHit)
         {
             if (((EnemyState*)state)->frozenFadeCounter != 0)
             {
-                ((EnemyState*)state)->frozenFadeCounter--;
+                ((EnemyState*)state)->frozenFadeCounter -= gFhTickStep;
             }
         }
         ((EnemyState*)state)->flags2E8 = ((EnemyState*)state)->flags2E8 & 0xfffffdc7;
@@ -2206,12 +2223,12 @@ void enemy_steerVelocityToward(GameObject* obj, void* state, f32* desiredVec, f3
         f64 gtf;
         f32 zero;
         angle = acosf_fast(PSVECDotProduct(&curDir, &targetDir));
-        gt = (angle > maxTurnRad);
+        gt = (angle > maxTurnRad * FH_FRAME_SCALE());
         zero = 0.0f;
         gtf = __fabs((f32)gt);
         if (gtf != zero)
         {
-            f32 rot = maxTurnRad * ((angle > 0.0f) ? 1.0f : -1.0f);
+            f32 rot = maxTurnRad * FH_FRAME_SCALE() * ((angle > 0.0f) ? 1.0f : -1.0f);
             PSMTXRotAxisRad(rotMtx, &turnAxis, rot);
             PSMTXMultVecSR(rotMtx, &curDir, &targetDir);
         }
@@ -2220,14 +2237,14 @@ void enemy_steerVelocityToward(GameObject* obj, void* state, f32* desiredVec, f3
     speedScale = 0.075f;
     speed = targetMag * speedScale;
     {
-        f32 cap_high = curMag + speedBand;
+        f32 cap_high = curMag + speedBand * FH_FRAME_SCALE();
         if (speed > cap_high)
         {
             speed = cap_high;
         }
         else
         {
-            f32 cap_low = curMag - speedBand;
+            f32 cap_low = curMag - speedBand * FH_FRAME_SCALE();
             if (speed < cap_low)
                 speed = cap_low;
         }
@@ -2378,7 +2395,7 @@ void baddieTurnTowardLookDir(GameObject* node, void* sub, int divisor, f32 fa, f
     if (delta_f < -32768.0f)
         delta_f = 65535.0f + delta_f;
     delta_f *= dt;
-    newVal = (s16)(node->anim.rotX + (s32)delta_f);
+    newVal = (s16)(node->anim.rotX + (s32)FH_ISTEP_FRAC(delta_f));
     node->anim.rotX = newVal;
 
     zero = 0.0f;
@@ -2386,7 +2403,7 @@ void baddieTurnTowardLookDir(GameObject* node, void* sub, int divisor, f32 fa, f
     {
         if (useScaledRoll != 0)
         {
-            node->anim.rotZ = (s16)(node->anim.rotZ + (s32)(fa * (delta_f * dt)));
+            node->anim.rotZ = (s16)(node->anim.rotZ + (s32)FH_ISTEP_FRAC(fa * (delta_f * (gFhHighRate ? dt * oneOverTimeDelta : dt))));
         }
         else
         {
@@ -2414,7 +2431,7 @@ void baddieTurnTowardLookDir(GameObject* node, void* sub, int divisor, f32 fa, f
             d2f = -65535.0f + d2f;
         if (d2f < -32768.0f)
             d2f = 65535.0f + d2f;
-        newVal2 = (s16)(node->anim.rotY + (s32)(d2f * dt));
+        newVal2 = (s16)(node->anim.rotY + (s32)FH_ISTEP_FRAC(d2f * dt));
         node->anim.rotY = newVal2;
     }
 }
@@ -2436,7 +2453,7 @@ void baddieTurnTowardPoint(GameObject* node, void* state, f32 targetX, f32 targe
     dt = timeDelta / (f32)(u32)(u16)divisor;
     if (dt > 1.0f)
         dt = 1.0f;
-    newVal = (s16)(*(s16*)node + (s32)((f32)(s16)delta * dt));
+    newVal = (s16)(*(s16*)node + (s32)FH_ISTEP_FRAC((f32)(s16)delta * dt));
     node->anim.rotX = newVal;
 }
 
@@ -2559,8 +2576,11 @@ void enemy_render(GameObject* obj, int p2, int p3, int p4, int p5, s8 visible)
                     {
                         state->modelLight = objCreateLight(0, 1);
                     }
-                    objDoParticleFx(obj, 1.0f, 3, state->particleScale,
-                                           state->modelLight);
+                    if (FH_TICK())
+                    {
+                        objDoParticleFx(obj, 1.0f, 3, state->particleScale,
+                                               state->modelLight);
+                    }
                 }
             }
             if ((state->flags2E8 & 4) != 0)
@@ -2569,22 +2589,34 @@ void enemy_render(GameObject* obj, int p2, int p3, int p4, int p5, s8 visible)
                 {
                     state->modelLight = objCreateLight(0, 1);
                 }
-                objDoParticleFx(obj, 1.0f, 4, state->particleScale,
-                                       state->modelLight);
+                if (FH_TICK())
+                {
+                    objDoParticleFx(obj, 1.0f, 4, state->particleScale,
+                                           state->modelLight);
+                }
             }
             if ((state->flags2E8 & 0x40) != 0)
             {
                 Sfx_KeepAliveLoopedObjectSound(obj, SFXTRIG_forcecryslp11);
-                objDoParticleFx(obj, 1.0f, 5, state->particleScale, 0);
+                if (FH_TICK())
+                {
+                    objDoParticleFx(obj, 1.0f, 5, state->particleScale, 0);
+                }
             }
             if ((state->flags2E8 & 0x80) != 0)
             {
                 Sfx_KeepAliveLoopedObjectSound(obj, SFXTRIG_forcecryslp11);
-                objDoParticleFx(obj, 1.5f, 6, state->particleScale, 0);
+                if (FH_TICK())
+                {
+                    objDoParticleFx(obj, 1.5f, 6, state->particleScale, 0);
+                }
             }
             if ((state->flags2E8 & 0x100) != 0)
             {
-                objDoParticleFx(obj, 0.75f, 7, state->particleScale, 0);
+                if (FH_TICK())
+                {
+                    objDoParticleFx(obj, 0.75f, 7, state->particleScale, 0);
+                }
             }
             break;
         }

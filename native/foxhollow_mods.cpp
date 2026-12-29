@@ -309,6 +309,7 @@ bool load_config() {
 
 extern "C" {
 extern void* gResourceDescriptors[];
+extern unsigned char gFhTickStep; // main/frame_timing.h: 1 on the one drawn frame per 60 Hz tick, else 0
 }
 
 constexpr uint32_t kResourceDescriptorCount = 0x2c1;
@@ -345,9 +346,87 @@ const char* library_name() {
 #endif
 }
 
+#if defined(_WIN32)
+// Mods built for the original PC build import the game's functions from "foxhollow.exe". The game exe has
+// another name now, so a mod that still names the old one is loaded from a copy whose import names this exe.
+std::string fh_mod_fix_exe_import(const std::string& path) {
+  char exePath[MAX_PATH] = "";
+  if (GetModuleFileNameA(nullptr, exePath, sizeof(exePath)) == 0) return path;
+  std::string exeName = exePath;
+  if (const size_t slash = exeName.find_last_of("\\/"); slash != std::string::npos) exeName = exeName.substr(slash + 1);
+  static const char kOld[] = "foxhollow.exe";
+  if (_stricmp(exeName.c_str(), kOld) == 0) return path;
+  std::vector<unsigned char> pe;
+  if (FILE* f = std::fopen(path.c_str(), "rb")) {
+    unsigned char buf[65536];
+    size_t n;
+    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) pe.insert(pe.end(), buf, buf + n);
+    std::fclose(f);
+  }
+  auto u16 = [&](size_t o) { return static_cast<uint32_t>(pe[o] | (pe[o + 1] << 8)); };
+  auto u32 = [&](size_t o) { return u16(o) | (u16(o + 2) << 16); };
+  auto put32 = [&](size_t o, uint32_t v) { for (int i = 0; i < 4; ++i) pe[o + i] = static_cast<unsigned char>(v >> (8 * i)); };
+  if (pe.size() < 0x200 || u16(0) != 0x5A4D) return path;
+  const size_t nt = u32(0x3C);
+  if (nt + 0x108 > pe.size() || u32(nt) != 0x4550 || u16(nt + 24) != 0x20B) return path;  // PE32+ only
+  const uint32_t sections = u16(nt + 6);
+  const size_t secTable = nt + 24 + u16(nt + 20);
+  if (secTable + sections * 40ull > pe.size()) return path;
+  auto rva_to_off = [&](uint32_t rva) -> size_t {
+    for (uint32_t i = 0; i < sections; ++i) {
+      const size_t s = secTable + i * 40ull;
+      const uint32_t va = u32(s + 12), raw = u32(s + 16), ptr = u32(s + 20);
+      if (rva >= va && rva < va + raw) return static_cast<size_t>(ptr) + (rva - va);
+    }
+    return 0;
+  };
+  const uint32_t importRva = u32(nt + 24 + 112 + 8);
+  size_t desc = importRva ? rva_to_off(importRva) : 0;
+  if (desc == 0) return path;
+  size_t nameField = 0;
+  for (; desc + 20 <= pe.size() && (u32(desc) != 0 || u32(desc + 12) != 0); desc += 20) {
+    const size_t nameOff = rva_to_off(u32(desc + 12));
+    if (nameOff != 0 && nameOff + sizeof(kOld) <= pe.size() && _stricmp(reinterpret_cast<const char*>(&pe[nameOff]), kOld) == 0) {
+      nameField = desc + 12;
+      break;
+    }
+  }
+  if (nameField == 0) return path;  // this mod does not import from the exe by name
+  const size_t need = exeName.size() + 1;
+  bool placed = false;
+  if (need <= sizeof(kOld)) {
+    std::memcpy(&pe[rva_to_off(u32(nameField))], exeName.c_str(), need);
+    placed = true;
+  }
+  for (uint32_t i = 0; i < sections && !placed; ++i) {
+    // unused room at the end of a section's data on disk: it is mapped once the section's size says so
+    const size_t s = secTable + i * 40ull;
+    const uint32_t vsize = u32(s + 8), va = u32(s + 12), raw = u32(s + 16), ptr = u32(s + 20);
+    if (raw < vsize + need || static_cast<size_t>(ptr) + raw > pe.size()) continue;
+    bool clear = true;
+    for (size_t k = 0; k < need; ++k) clear = clear && pe[ptr + vsize + k] == 0;
+    if (!clear) continue;
+    std::memcpy(&pe[ptr + vsize], exeName.c_str(), need);
+    put32(nameField, va + vsize);
+    put32(s + 8, vsize + static_cast<uint32_t>(need));
+    placed = true;
+  }
+  if (!placed) return path;
+  const char* cache = std::getenv("FOXHOLLOW_CACHE_DIR");
+  const std::string dir = std::string(cache != nullptr && cache[0] != '\0' ? cache : ".") + "/mods";
+  CreateDirectoryA(dir.c_str(), nullptr);
+  const std::string out = dir + "/" + std::to_string(std::hash<std::string>{}(path)) + ".dll";
+  FILE* f = std::fopen(out.c_str(), "wb");
+  if (f == nullptr) return path;
+  const bool ok = std::fwrite(pe.data(), 1, pe.size(), f) == pe.size();
+  std::fclose(f);
+  return ok ? out : path;
+}
+#endif
+
 void* open_library(const std::string& path, std::string& outError) {
 #if defined(_WIN32)
-  void* handle = static_cast<void*>(LoadLibraryA(path.c_str()));
+  void* handle = static_cast<void*>(LoadLibraryA(fh_mod_fix_exe_import(path).c_str()));
   if (handle == nullptr) {
     outError = "LoadLibrary failed";
   }
@@ -1180,7 +1259,9 @@ extern "C" void fhModsUpdate(void) {
   apply_hd_request();
   apply_custom_request();
   update_session();
-  if (sFrameCount % kConfigPollFrames == 0 && load_config()) {
+  static uint64_t sConfigPollTicks = 0;
+  sConfigPollTicks += gFhTickStep;
+  if (gFhTickStep != 0 && sConfigPollTicks % kConfigPollFrames == 0 && load_config()) {
     for (const auto& native : sNativeMods) {
       nlohmann::json values = resolve_all(*native);
       if (values == native->snapshot) {

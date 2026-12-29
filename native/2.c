@@ -370,6 +370,10 @@ int ObjSeq_TurnToFacePlayer(GameObject* obj, ObjSeqState* state, s16 turnDegrees
     }
     else if (mode == 5)
     {
+        if (!FH_TICK())
+        {
+            return 1;
+        }
         state->posOffsetScale = state->posOffsetScale + state->posOffsetDecay;
         if (state->posOffsetScale > 1.0f)
         {
@@ -1631,6 +1635,13 @@ void ObjSeq_runBgCmds(void)
     for (i = 0; i < 0x55; i++)
     {
         *pending = 0;
+        /* At 60 a scene that asks to pause has always taken one more step that same frame, and that step can be the one
+         * that grabs its objects (Dragon Rock's hanging cage waits paused from its very first frame). Above 60 a pause
+         * asked for on an in-between frame would come before the step: ignore it, the scene asks again every frame. */
+        if (gFhHighRate && framesThisStepUnclamped == 0 && (s8)*results == 1 && (s8)*actions == 0)
+        {
+            *results = 0;
+        }
         if ((s8)*results != 0 && (s8)*actions == 0)
         {
             *pending = frames8;
@@ -2427,6 +2438,17 @@ f32 objCurveInterpolate(ObjCurveKey* keys, int count, int frame)
     return values[1];
 }
 
+/* Port change: one scene shared by ten maps (SnowHorn Wastes too) fades out and back in over 95 ticks each way (nearly every other
+ * scene there uses 10-30), which left the screen dark for seconds. Its fade out now starts later and both are quick. */
+#define FH_SLOW_FADE_TICKS 95
+#define FH_QUICK_FADE_TICKS 20
+#define FH_SLOW_FADE_SCENE_FRAMES 600
+/* Black after 90 ticks: the warp pads use this scene and leave 100 ticks after the fade starts. Any later and the next
+ * place shows, with Fox standing there, before his arrival scene hides him. */
+#define FH_SLOW_FADE_DELAY 70
+void fhScreenTransitionFadeOutLate(int delay, int duration, int type);
+static u8 sFhSlowFadeShortened;
+
 int objSeqExecCmd06(GameObject* obj, GameObject* sourceObj, u8* seq, int cmd, s8 flag)
 {
     ObjAnimComponent* sourceAnim = &sourceObj->anim;
@@ -2507,7 +2529,16 @@ int objSeqExecCmd06(GameObject* obj, GameObject* sourceObj, u8* seq, int cmd, s8
         }
         if ((s8)gObjSeqSlotStates[(s8)((ObjSeqState*)seq)->slot] == 0)
         {
-            (*gScreenTransitionInterface)->start(cmdArg, SCREEN_TRANSITION_BLACK);
+            sFhSlowFadeShortened =
+                cmdArg == FH_SLOW_FADE_TICKS && ((ObjSeqState*)seq)->endFrame == FH_SLOW_FADE_SCENE_FRAMES;
+            if (sFhSlowFadeShortened)
+            {
+                fhScreenTransitionFadeOutLate(FH_SLOW_FADE_DELAY, FH_QUICK_FADE_TICKS, SCREEN_TRANSITION_BLACK);
+            }
+            else
+            {
+                (*gScreenTransitionInterface)->start(cmdArg, SCREEN_TRANSITION_BLACK);
+            }
         }
         break;
     case 15:
@@ -2517,6 +2548,11 @@ int objSeqExecCmd06(GameObject* obj, GameObject* sourceObj, u8* seq, int cmd, s8
         }
         if ((s8)gObjSeqSlotStates[(s8)((ObjSeqState*)seq)->slot] == 0)
         {
+            if (sFhSlowFadeShortened && cmdArg == FH_SLOW_FADE_TICKS)
+            {
+                cmdArg = FH_QUICK_FADE_TICKS;
+            }
+            sFhSlowFadeShortened = 0;
             (*gScreenTransitionInterface)->step(cmdArg, SCREEN_TRANSITION_BLACK);
         }
         break;
@@ -3523,7 +3559,18 @@ void objCallSeqFn(GameObject* obj, GameObject* sourceObj, ObjSeqState* seq, int 
 
     if (obj->animEventCallback != NULL)
     {
+        /* Above 60 the callback runs on every drawn frame but seq->animEvents is only refilled on tick
+         * frames: show the list to the callback once per tick (as at 60), not again on in-between frames. */
+        s8 fhTriggerCount = seq->animEvents.triggerCount;
+        if (gFhHighRate && !FH_TICK())
+        {
+            seq->animEvents.triggerCount = 0;
+        }
         callbackResult = (*(int (**)(GameObject*, GameObject*, ObjSeqState*, int))&obj->animEventCallback)(obj, sourceObj, seq, action);
+        if (gFhHighRate && !FH_TICK() && seq->animEvents.triggerCount == 0)
+        {
+            seq->animEvents.triggerCount = fhTriggerCount;
+        }
         if (callbackResult == 4)
         {
             gObjSeqStop = 1;
@@ -3583,7 +3630,7 @@ void objCallSeqFn(GameObject* obj, GameObject* sourceObj, ObjSeqState* seq, int 
             }
             seq->posOffsetScale =
                 seq->posOffsetScale - seq->posOffsetDecay * timeDelta;
-            if (seq->posOffsetScale <= 0.0f)
+            if (FH_BLEND_DONE(seq->posOffsetScale, seq->posOffsetDecay))
             {
                 seq->movementState = 0;
             }
@@ -5632,7 +5679,7 @@ int ObjSeq_update(GameObject* obj, f32 t)
                 {
                     fval = gObjSeqStreamRemainingTime;
                     aInt = fval;
-                    gObjSeqStreamRemainingTime = fval - 0.16666667f;
+                    gObjSeqStreamRemainingTime = fval - 0.16666667f * (f32)gFhTickStep;
                     fval = gObjSeqStreamRemainingTime;
                     if (aInt != (int)fval)
                     {

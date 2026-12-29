@@ -12,6 +12,7 @@
 #include "game/objects/object.h"
 #include "game/objects/object_setup.h"
 #include "main/asset_load.h"
+#include "main/frame_timing.h"
 #include "main/loaded_file_flags.h"
 #include "main/mldf_fileid.h"
 #include "main/obj_list.h"
@@ -568,7 +569,7 @@ static void refresh_spawn_positions(void) {
     sSpawns[slot].z = list[i]->anim.worldPosZ;
     sSpawns[slot].alive = 1;
     apply_freeze(list[i]);
-    if (sDiagnostics && sDiagnosticTick == 0) {
+    if (FH_TICK() && sDiagnostics && sDiagnosticTick == 0) {
       fprintf(stderr, "[gallery] slot %2d %-12s hitboxScale=%.2f rootMotionScale=%.3f alpha=%d renderAlpha=%d flags=%04x\n",
               slot, sSpawns[slot].name, list[i]->anim.hitboxScale, list[i]->anim.rootMotionScale,
               list[i]->anim.alpha, list[i]->anim.renderAlpha, list[i]->objectFlags);
@@ -637,10 +638,10 @@ void fhGalleryUpdate(void) {
   }
 
   if (sFreezeDelay > 0) {
-    sFreezeDelay--;
+    sFreezeDelay -= gFhTickStep;
   }
   if (sDiagnostics) {
-    sDiagnosticTick = (sDiagnosticTick + 1) % 120;
+    sDiagnosticTick = (sDiagnosticTick + gFhTickStep) % 120;
   }
   refresh_spawn_positions();
 }

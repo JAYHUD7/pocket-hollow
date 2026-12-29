@@ -621,7 +621,18 @@ static void seed_pipeline_cache() {
     return;
   }
 
+#ifdef __ANDROID__
   { bool hasRows = false; sqlite::exec(g_pipelineCacheDb, "SELECT 1 FROM pipeline_cache LIMIT 1", [&hasRows](int, char**, char**) { hasRows = true; }); if (hasRows) { return; } }
+#else
+  // Desktop: merge the bundled list once, even into a cache that already has rows (a marker file remembers it).
+  const auto seedMarker = io::fs_path_from_string(g_config.cachePath) / "pipeline_seeded.ok";
+  {
+    std::error_code ec;
+    if (std::filesystem::exists(seedMarker, ec)) {
+      return;
+    }
+  }
+#endif
   const auto seedPath = pipeline_cache_seed_path();
   sqlite3* seedDb = open_pipeline_cache_seed_db(seedPath);
   if (seedDb == nullptr) {
@@ -713,6 +724,12 @@ static void seed_pipeline_cache() {
 
   if (!readFailed) {
     Log.info("Seeded pipeline cache from '{}' ({} rows merged, {} rows skipped)", seedPath, mergedRows, skippedRows);
+#ifndef __ANDROID__
+    if (FILE* f = std::fopen(io::fs_path_to_string(seedMarker).c_str(), "wb")) {
+      std::fputc('1', f);
+      std::fclose(f);
+    }
+#endif
   }
 }
 
@@ -1102,12 +1119,22 @@ static void stop_pipeline_cache_writer() {
 
 PipelineRef find_pipeline(const clear::PipelineConfig& config, const RenderTargetLayout& layout) {
   remember_pipeline_config(ShaderType::Clear, config, current_frame(), true);
+#ifdef __ANDROID__
   return resolve_pipeline(ShaderType::Clear, config, layout, PipelinePriority::Normal);
+#else
+  return resolve_pipeline(ShaderType::Clear, config, layout, PipelinePriority::Blocking);
+#endif
 }
 
 PipelineRef find_pipeline(const gx::PipelineConfig& config, const RenderTargetLayout& layout) {
   remember_pipeline_config(ShaderType::GX, config, current_frame(), true);
+#ifdef __ANDROID__
   const PipelineRef ref = resolve_pipeline(ShaderType::GX, config, layout, PipelinePriority::Normal);
+#else
+  // Desktop: a pipeline that was never seen before is built right now rather than leaving its draws out for a
+  // few frames (no flicker; at worst one short pause the first time ever, then it is cached).
+  const PipelineRef ref = resolve_pipeline(ShaderType::GX, config, layout, PipelinePriority::Blocking);
+#endif
   if (g_hasPipelineThread) {
     static uint64_t sBudgetFrame = UINT64_MAX;
     static std::chrono::microseconds sSpentThisFrame{0};
@@ -1181,10 +1208,18 @@ void initialize_pipeline_cache() {
   }
 
   const size_t loadedCount = load_pipeline_cache();
+  Log.info("Pipeline cache: {} known pipelines queued for building", loadedCount);
   std::error_code dawnEc;
   const auto dawnDbPath = io::fs_path_from_string(g_config.cachePath) / "dawn_cache.db";
   const bool hasDawnCache = std::filesystem::exists(dawnDbPath, dawnEc) && std::filesystem::file_size(dawnDbPath, dawnEc) > 1048576u;
+#ifdef __ANDROID__
   if (!hasDawnCache) { rebuild_pipeline_cache(); }
+#else
+  // Desktop: build every known pipeline before the game starts (the host waits for the queue to empty), so a
+  // draw is never skipped while its pipeline is still being built. With a warm GPU cache this is quick.
+  (void)hasDawnCache;
+  rebuild_pipeline_cache();
+#endif
   if (!g_pipelineCacheBroken && loadedCount > 0) {
     g_gpuCachePrunePending = true;
   }

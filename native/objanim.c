@@ -3,6 +3,7 @@
 #include "main/objanim_internal.h"
 #include "main/objhits.h"
 #include "main/objanim.h"
+#include "main/frame_timing.h"
 
 /*
  * Retail string evidence labels this source-side path as objanim.c/setBlendMove.
@@ -262,6 +263,21 @@ int Object_ObjAnimAdvanceMove(void* objAnimHandle, f32 moveStepScale, f32 deltaT
             if (progressDelta < 0.0f)
             {
                 scanMode |= OBJANIM_EVENT_SCAN_REVERSE;
+            }
+            /* Above 60 a reverse step is often smaller than one event frame, and the unchanged-frame reverse
+               scan below would then report every event on every drawn frame. Keep it only where 60 has it:
+               once per tick, when a whole tick's step leaves the event frame unchanged. */
+            if (gFhHighRate && deltaTime < 1.0f && scanMode == OBJANIM_EVENT_SCAN_REVERSE &&
+                currentFrame == previousFrame)
+            {
+                f32 fhTickProgress = previousProgress + moveStepScale;
+                if (!FH_TICK() ||
+                    !(fhTickProgress >= 0.0f
+                          ? (int)(512.0f * fhTickProgress) == previousFrame
+                          : (state->frameType == OBJANIM_FRAME_TYPE_CLAMPED && previousFrame == 0)))
+                {
+                    eventCount = 0;
+                }
             }
 
             for (eventIndex = 0; eventIndex < eventCount && events->triggerCount < OBJANIM_EVENT_TRIGGER_CAPACITY;
@@ -879,6 +895,19 @@ int ObjAnim_AdvanceCurrentMove(void* objAnimHandle, f32 moveStepScale, f32 delta
             if (progressDelta < 0.0f)
             {
                 scanMode |= OBJANIM_EVENT_SCAN_REVERSE;
+            }
+            /* Above 60: see Object_ObjAnimAdvanceMove (unchanged-frame reverse scan reports every event). */
+            if (gFhHighRate && deltaTime < 1.0f && scanMode == OBJANIM_EVENT_SCAN_REVERSE &&
+                currentFrame == previousFrame)
+            {
+                f32 fhTickProgress = previousProgress + clampedStepScale;
+                if (!FH_TICK() ||
+                    !(fhTickProgress >= 0.0f
+                          ? (int)(512.0f * fhTickProgress) == previousFrame
+                          : (state->frameType == OBJANIM_FRAME_TYPE_CLAMPED && previousFrame == 0)))
+                {
+                    eventCount = 0;
+                }
             }
 
             for (eventIndex = 0; eventIndex < eventCount && events->triggerCount < OBJANIM_EVENT_TRIGGER_CAPACITY;

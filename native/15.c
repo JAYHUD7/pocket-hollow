@@ -69,7 +69,7 @@ void player_moveTowardPoint(GameObject* a, int* ctx, f32 px, f32 pz, f32 lo, f32
     }
     else
     {
-        ((BaddieState*)ctx)->animSpeedC *= PLAYER_MOVE_DAMPING;
+        ((BaddieState*)ctx)->animSpeedC *= FH_DAMP_SMOOTH(PLAYER_MOVE_DAMPING);
         ((BaddieState*)ctx)->moveInputZ = ((BaddieState*)ctx)->moveInputX = PLAYER_MOVE_ZERO;
     }
     if (((BaddieState*)ctx)->moveInputX > PLAYER_MOVE_INPUT_MAX)
@@ -103,7 +103,7 @@ void player_followCurve(GameObject* obj, int* state, f32 cx, f32 cz, f32 t, int 
     if (((BaddieState*)state)->moveTargetDistance < PLAYER_MOVE_NEAR_DISTANCE)
     {
         max = PLAYER_MOVE_DISTANCE_SCALE * ((BaddieState*)state)->moveTargetDistance;
-        ((BaddieState*)state)->animSpeedC *= PLAYER_MOVE_DAMPING;
+        ((BaddieState*)state)->animSpeedC *= FH_DAMP_SMOOTH(PLAYER_MOVE_DAMPING);
     }
     if (dist > max)
     {
@@ -151,7 +151,7 @@ void player_applyVelocityStep(GameObject* obj, int* ctx, f32 t)
     }
     if ((flags & 0x200000) == 0)
     {
-        obj->anim.velocityY *= PLAYER_MOVE_VELOCITY_DAMPING;
+        obj->anim.velocityY *= FH_DAMP_SMOOTH(PLAYER_MOVE_VELOCITY_DAMPING);
         obj->anim.velocityY = -(((BaddieState*)ctx)->gravity * t) + obj->anim.velocityY;
     }
     b = ((BaddieState*)ctx)->movementFlags;
@@ -358,6 +358,7 @@ void player_clearXZvel(GameObject* obj, int* state)
 void dll_0F_func13(GameObject* obj, int* state, int angle, f32 t, f32 scale)
 {
     f32 ang, vx, vz, q, w, dist, s, c;
+    f32 stopSpeed = -1.0f;
 
     ((BaddieState*)state)->movementFlags |= 1;
     if ((s8)gPlayerMoveVelHandled == 0)
@@ -369,6 +370,14 @@ void dll_0F_func13(GameObject* obj, int* state, int angle, f32 t, f32 scale)
         {
             vx = PLAYER_MOVE_ZERO;
             vz = vx;
+        }
+        if (gFhHighRate)
+        {
+            /* the speed one whole tick would reach, for the stop test below */
+            f32 k = 1.0f / ((BaddieState*)state)->velSmoothTime;
+            f32 fx = obj->anim.velocityX + k * (vx - obj->anim.velocityX);
+            f32 fz = obj->anim.velocityZ + k * (vz - obj->anim.velocityZ);
+            stopSpeed = sqrtf(fx * fx + fz * fz);
         }
         obj->anim.velocityX =
             obj->anim.velocityX +
@@ -385,7 +394,12 @@ void dll_0F_func13(GameObject* obj, int* state, int angle, f32 t, f32 scale)
     w = obj->anim.velocityZ * obj->anim.velocityZ;
     dist = sqrtf(q + w);
     ((BaddieState*)state)->animSpeedC = dist;
-    if (((BaddieState*)state)->animSpeedC < PLAYER_MOVE_ANIM_SPEED_MIN)
+    /* Above 60 one drawn frame gains only a part of a tick's speed, too little to pass the stop threshold from a
+     * standstill (floating in a wind vent, Fox could never move again): test what the whole tick would reach. */
+    /* The second pass of the frame (after collision, gPlayerMoveVelHandled) adds no speed: above 60 the first pass has
+     * already done the stop test, and testing the part-tick speed here would wipe it again. */
+    if (!(gFhHighRate && (s8)gPlayerMoveVelHandled != 0) &&
+        (stopSpeed >= 0.0f ? stopSpeed : ((BaddieState*)state)->animSpeedC) < PLAYER_MOVE_ANIM_SPEED_MIN)
     {
         f32 z = PLAYER_MOVE_ZERO;
         ((BaddieState*)state)->animSpeedC = z;
@@ -487,7 +501,7 @@ void player_rotateTowardEnemy(GameObject* obj, int* ctx, f32 unusedTimeDelta, in
             diff += 0xffff;
         }
         obj->anim.rotX =
-            (s16)(obj->anim.rotX + (int)((f32)diff * timeDelta / (PLAYER_MOVE_DISTANCE_SCALE * spd)));
+            (s16)(obj->anim.rotX + (int)FH_ISTEP_FRAC((f32)diff * timeDelta / (PLAYER_MOVE_DISTANCE_SCALE * spd)));
     }
 }
 
@@ -544,6 +558,9 @@ void player_advanceMove(short* moveState, u32* obj, f32 dt, int flags)
     s8* ptr;
     int i;
     f32 stopVal;
+    /* above 60 fps a caller that steps in whole ticks passes dt 0 on in-between frames: nothing advanced,
+     * so keep the last speeds instead of dividing by zero */
+    int fhZeroDt = gFhHighRate && dt == 0.0f;
 
     buf.flag = 0;
     ((BaddieState*)obj)->moveDone =
@@ -583,11 +600,11 @@ void player_advanceMove(short* moveState, u32* obj, f32 dt, int flags)
         }
         else
         {
-            if ((flags & 1) != 0)
+            if ((flags & 1) != 0 && !fhZeroDt)
             {
                 ((BaddieState*)obj)->animSpeedA = -buf.c / dt;
             }
-            if ((flags & 2) != 0)
+            if ((flags & 2) != 0 && !fhZeroDt)
             {
                 ((BaddieState*)obj)->animSpeedB = buf.a / dt;
             }
@@ -597,7 +614,10 @@ void player_advanceMove(short* moveState, u32* obj, f32 dt, int flags)
             }
             if ((flags & 4) != 0)
             {
-                ((BaddieState*)obj)->animSpeedY = buf.b / dt;
+                if (!fhZeroDt)
+                {
+                    ((BaddieState*)obj)->animSpeedY = buf.b / dt;
+                }
                 *obj |= 0x10000;
             }
         }
@@ -801,12 +821,13 @@ void playerRunStateMachine(GameObject* obj, BaddieState* state, f32 dt, PlayerSt
     {
         f32 t;
 
+        /* whole-number angles: above 60 fps the small per-frame share would truncate to nothing */
         t = (f32)(int)obj->anim.rotY * dt;
         t *= PLAYER_MOVE_ROTATION_SCALE;
-        obj->anim.rotY -= (s16)t;
+        obj->anim.rotY -= (s16)FH_ISTEP_FRAC(t);
         t = (f32)(int)obj->anim.rotZ * dt;
         t *= PLAYER_MOVE_ROTATION_SCALE;
-        obj->anim.rotZ -= (s16)t;
+        obj->anim.rotZ -= (s16)FH_ISTEP_FRAC(t);
     }
 }
 
@@ -916,7 +937,7 @@ void player_update(char* pos, char* state, float dt, float pathDt, void* stateFn
     if ((*(int*)state & 0x8000) != 0 && pathObj == NULL)
     {
         player_runSubstateMachine((GameObject*)pos, (BaddieState*)state, dt, (PlayerSubstateFn*)auxStateFns);
-        ((BaddieState*)state)->stateTimer = (s16)((f32)((BaddieState*)state)->stateTimer + dt);
+        ((BaddieState*)state)->stateTimer = (s16)((f32)((BaddieState*)state)->stateTimer + (gFhHighRate ? (f32)gFhTickStep : dt));
         if ((f32)((BaddieState*)state)->stateTimer > PLAYER_MOVE_COUNTER_MAX)
         {
             ((BaddieState*)state)->stateTimer = 10000;
@@ -962,7 +983,7 @@ void player_update(char* pos, char* state, float dt, float pathDt, void* stateFn
     playerRunStateMachine((GameObject*)pos, (BaddieState*)state, dt, (PlayerStateFn*)stateFns);
 
     ((BaddieState*)state)->controlTimer =
-        (s16)((f32)((BaddieState*)state)->controlTimer + dt);
+        (s16)((f32)((BaddieState*)state)->controlTimer + (gFhHighRate ? (f32)gFhTickStep : dt));
     if ((f32)((BaddieState*)state)->controlTimer > PLAYER_MOVE_COUNTER_MAX)
     {
         ((BaddieState*)state)->controlTimer = 10000;
@@ -1036,7 +1057,7 @@ void player_update(char* pos, char* state, float dt, float pathDt, void* stateFn
             *(u32*)state &= 0xfffbffff;
         }
 
-        if ((*(int*)state & 0x800000) != 0)
+        if ((*(int*)state & 0x800000) != 0 && !(gFhHighRate && dt == 0.0f)) /* dt 0: wait for the tick (no x/0) */
         {
             if (((s32)collision->surfaceFlags & 2) != 0 || collision->localPointHitMask != 0)
             {

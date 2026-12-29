@@ -40,6 +40,7 @@ void clear_offscreen_cache();
 } // namespace aurora::gfx
 
 extern "C" void aurora_fh_set_fsr(int on);
+namespace aurora::gfx { void fh_texlog(const char* kind, const char* label, uint32_t w, uint32_t h); }
 namespace aurora::webgpu {
 static Module Log("aurora::gpu");
 
@@ -693,6 +694,25 @@ wgpu::PresentMode select_present_mode(const wgpu::SurfaceCapabilities& capabilit
     }
     return false;
   };
+  if (const char* force = std::getenv("FOXHOLLOW_PRESENT_MODE"); force != nullptr && force[0] != '\0') {
+    // Diagnostic override: fifo | relaxed | mailbox | immediate
+    const std::string_view f{force};
+    const auto want = f == "fifo" ? wgpu::PresentMode::Fifo : f == "relaxed" ? wgpu::PresentMode::FifoRelaxed
+                      : f == "immediate" ? wgpu::PresentMode::Immediate : wgpu::PresentMode::Mailbox;
+    if (supports(want)) return want;
+  }
+#ifdef _WIN32
+  if (g_backendType == wgpu::BackendType::Vulkan) {
+    // Vulkan on Windows: when the window covers the whole screen the driver takes the display over, and in that
+    // state Mailbox and Immediate swapchains leak about 1 GB of video memory per second (measured on NVIDIA:
+    // 2 GB -> 22 GB in 20 s, then the GPU pegs and the game stutters). Fifo does not leak, and with the frame
+    // limiter at or below the refresh rate it rarely blocks. V-Sync off still gets Immediate in a window.
+    if (!vsync_enabled() && !window::get_fullscreen() && supports(wgpu::PresentMode::Immediate)) {
+      return wgpu::PresentMode::Immediate;
+    }
+    return wgpu::PresentMode::Fifo;
+  }
+#endif
   if (vsync_enabled()) {
     // Fifo blocks presentation until scanout, which stalls the render worker and starves the
     // frame/staging pools. Mailbox is equally tear-free but lets the worker keep draining.
@@ -715,6 +735,7 @@ wgpu::PresentMode select_present_mode(const wgpu::SurfaceCapabilities& capabilit
 }
 
 TextureWithSampler create_render_texture(uint32_t width, uint32_t height, bool multisampled) {
+  gfx::fh_texlog("gpu-render", "screen", width, height);
   const wgpu::Extent3D size{
       .width = width,
       .height = height,
@@ -817,6 +838,7 @@ Viewport calculate_present_viewport(uint32_t surface_width, uint32_t surface_hei
 }
 
 static TextureWithSampler create_depth_texture(uint32_t width, uint32_t height) {
+  gfx::fh_texlog("gpu-depth", "screen", width, height);
   const wgpu::Extent3D size{
       .width = width,
       .height = height,
@@ -864,6 +886,7 @@ static TextureWithSampler create_depth_texture(uint32_t width, uint32_t height) 
 }
 
 static TextureWithSampler create_normal_texture(uint32_t width, uint32_t height) {
+  gfx::fh_texlog("gpu-normal", "screen", width, height);
   const wgpu::Extent3D size{width, height, 1};
   const wgpu::TextureDescriptor desc{
       .label = "Scene normals",
@@ -1780,7 +1803,12 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
     deviceDescriptor.SetUncapturedErrorCallback(
         [](const wgpu::Device& device, wgpu::ErrorType type, wgpu::StringView message) {
           if (g_initialized) {
+#ifdef _WIN32
+            // One bad draw is dropped and logged; it must not take the game down.
+            Log.error("WebGPU error {}: {}", underlying(type), message);
+#else
             FATAL("WebGPU error {}: {}", underlying(type), message);
+#endif
           } else {
             Log.warn("WebGPU error {}: {}", underlying(type), message);
           }
@@ -1838,7 +1866,12 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
       .surfaceConfiguration =
           wgpu::SurfaceConfiguration{
               .format = surfaceFormat,
+#ifdef __ANDROID__
               .usage = wgpu::TextureUsage::RenderAttachment,
+#else
+              // CopySrc: photo mode reads the finished frame back to save it (aurora_fh_capture).
+              .usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::CopySrc,
+#endif
               .width = size.native_fb_width,
               .height = size.native_fb_height,
               .presentMode = presentMode,
@@ -1909,6 +1942,10 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t 
   }
   g_graphicsConfig.surfaceConfiguration.width = nativeWidth;
   g_graphicsConfig.surfaceConfiguration.height = nativeHeight;
+  if (g_surfaceCapabilities.presentModeCount != 0) {
+    // The right mode depends on windowed vs fullscreen (see select_present_mode), so pick it again here.
+    g_graphicsConfig.surfaceConfiguration.presentMode = select_present_mode(g_surfaceCapabilities);
+  }
   auto surfaceConfiguration = g_graphicsConfig.surfaceConfiguration;
   surfaceConfiguration.device = g_device;
   {

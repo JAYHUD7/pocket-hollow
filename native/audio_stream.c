@@ -204,6 +204,19 @@ void AudioStream_StopCurrent(void)
     }
 }
 
+/* For menus and comm messages, which only mean to stop their own voice line when they close. A cutscene started from
+ * the menu (boarding the Arwing) already has its audio playing by then, since there is no disc wait here as there was
+ * on the console, so leave cutscene audio alone. */
+void AudioStream_StopCurrentVoice(void)
+{
+    extern void ObjSeq_AudioStreamCallback(void);
+    if (gAudioStreamPreparedCallback == ObjSeq_AudioStreamCallback)
+    {
+        return;
+    }
+    AudioStream_StopCurrent();
+}
+
 static void AudioStream_CancelPreparedCallback(s32 result, DVDCommandBlock* block)
 {
     (void)result;

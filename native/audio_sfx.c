@@ -1,3 +1,4 @@
+#include "main/frame_timing.h"
 #include "main/audio/sfx.h"
 #include <musyx/musyx.h>
 #include "main/audio_internal.h"
@@ -18,6 +19,11 @@
 #include "main/audio/audio_control.h"
 #include "main/audio/sfx_trigger_ids.h"
 #include "foxhollow_config.h"
+#include "main/dll/player_data.h"
+#include "main/objtype.h"
+#include "sys/objects/lifecycle.h"
+
+extern GameObject* gArwing;
 
 u8 gSfxTriggerExtraTable[8] = {1, 2, 4, 8, 0x10, 0x20, 0x40, 0};
 
@@ -31,6 +37,50 @@ SfxObjectChannel gSfxObjectChannels[SFX_OBJECT_CHANNEL_COUNT];
 
 static void Sfx_RotateVectorByAngles(s16 angX, s16 angY, s16 angZ, Vec* vector);
 static f32 Sfx_GetListenerRelativeDistance(Vec* soundPos, Vec* outDelta);
+
+/* Which AUDIO tab volume a sound belongs to, from the object that makes it. */
+static int fhSfxUserGroup(GameObject* obj, Vec* pos) {
+    static u8 sEnemyDefs[512]; /* object kinds seen in the enemy group, so dying enemies still count */
+    GameObject* owner;
+    GameObject** list;
+    int count;
+    int i;
+    int def;
+
+    if (obj == NULL) {
+        return pos != NULL ? FH_SFX_USER_WORLD : FH_SFX_USER_MENU;
+    }
+    owner = (GameObject*)obj->ownerObj;
+    if (obj == Obj_GetPlayerObject() || obj == gPlayerStaffObject || obj == gArwing ||
+        (owner != NULL && (owner == Obj_GetPlayerObject() || owner == gArwing))) {
+        return FH_SFX_USER_PLAYER;
+    }
+    if (obj == getTrickyObject()) {
+        return FH_SFX_USER_TRICKY;
+    }
+    def = obj->anim.romDefNo;
+    if (def < 0 || def >= 4096) {
+        return FH_SFX_USER_WORLD;
+    }
+    if ((sEnemyDefs[def >> 3] & (1 << (def & 7))) == 0) {
+        list = objGetAllOfType(3, &count); /* enemies */
+        for (i = 0; i < count && list[i] != obj; i++) {
+        }
+        if (i == count) {
+            return FH_SFX_USER_WORLD;
+        }
+        sEnemyDefs[def >> 3] |= 1 << (def & 7);
+    }
+    return FH_SFX_USER_ENEMY;
+}
+
+static void fhSfxSetVolume(SfxObjectChannel* ch, int level) {
+    int pct = gFhSfxUserPct[ch->fhUserGroup < FH_SFX_USER_COUNT ? ch->fhUserGroup : 0];
+    if (pct != 100) {
+        level = (level * pct + 50) / 100;
+    }
+    sndFXCtrl(ch->handle, SND_MIDICTRL_VOLUME, (u8)level);
+}
 
 static inline SfxObjectChannel* Sfx_FindFreeObjectChannel(void) {
     SfxObjectChannel* ch = gSfxObjectChannels;
@@ -46,6 +96,9 @@ static inline SfxObjectChannel* Sfx_FindFreeObjectChannel(void) {
 
 u32 Sfx_PlayFromObjectLimited(GameObject* obj, u16 sfxId, int limit) {
     SfxObjectChannel* ch = Sfx_FindObjectChannel(0, 0, sfxId, 3);
+    if (FH_EMIT_REPEAT(obj, sfxId)) {
+        return gSfxObjectChannelMatchCount;
+    }
     if (ch != NULL && (int)gSfxObjectChannelMatchCount > limit) {
         sndFXKeyOff(*(s32*)ch);
         *(s32*)ch = -1;
@@ -128,9 +181,9 @@ void Sfx_SetObjectSoundsPaused(s32 paused) {
     do {
         if (objectChannel->handle != (u32)-1) {
             if (paused != 0) {
-                sndFXCtrl(objectChannel->handle, SND_MIDICTRL_VOLUME, 0);
+                fhSfxSetVolume(objectChannel, 0);
             } else if (objectChannel->paused != 0) {
-                sndFXCtrl(objectChannel->handle, SND_MIDICTRL_VOLUME, objectChannel->volume);
+                fhSfxSetVolume(objectChannel, objectChannel->volume);
             }
             objectChannel->paused = pausedByte;
         }
@@ -195,7 +248,7 @@ void Sfx_SetObjectChannelVolume(GameObject* obj, u32 channel, u8 volume, f32 vol
                 } else {
                     ctrlVolume = volumeByte;
                 }
-                sndFXCtrl(objectChannel->handle, SND_MIDICTRL_VOLUME, (u8)ctrlVolume);
+                fhSfxSetVolume(objectChannel, (u8)ctrlVolume);
             }
         }
 
@@ -236,7 +289,7 @@ void Sfx_SetObjectSfxVolume(GameObject* obj, u16 sfxId, u8 volume, f32 volumeSca
                 } else {
                     ctrlVolume = volumeByte;
                 }
-                sndFXCtrl(objectChannel->handle, SND_MIDICTRL_VOLUME, (u8)ctrlVolume);
+                fhSfxSetVolume(objectChannel, (u8)ctrlVolume);
             }
         }
 
@@ -251,11 +304,17 @@ void Sfx_SetObjectSfxVolume(GameObject* obj, u16 sfxId, u8 volume, f32 volumeSca
 }
 
 void Sfx_PlayFromObjectChannel(GameObject* obj, u32 channel, u16 sfxId) {
+    if (FH_EMIT_REPEAT(obj, sfxId)) {
+        return;
+    }
     Sfx_PlayFromObjectEx(obj, NULL, channel, sfxId);
 }
 
 void Sfx_PlayAtPositionFromObject(GameObject* obj, f32 x, f32 y, f32 z, u16 sfxId) {
     Vec pos;
+    if (FH_EMIT_REPEAT(obj, sfxId)) {
+        return;
+    }
     pos.x = x;
     pos.y = y;
     pos.z = z;
@@ -264,6 +323,9 @@ void Sfx_PlayAtPositionFromObject(GameObject* obj, f32 x, f32 y, f32 z, u16 sfxI
 }
 
 void Sfx_PlayFromObject(GameObject* obj, u16 sfxId) {
+    if (FH_EMIT_REPEAT(obj, sfxId)) {
+        return;
+    }
     Sfx_PlayFromObjectEx(obj, NULL, 0, sfxId);
 }
 
@@ -282,6 +344,25 @@ void Sfx_UpdateObjectSounds(void) {
             }
         }
         objectChannel++;
+    }
+
+    {
+        /* a volume was changed in the AUDIO tab: apply it to the sounds already playing */
+        static int sUserGen;
+        if (sUserGen != gFhSfxUserGen) {
+            sUserGen = gFhSfxUserGen;
+            for (i = 0; i < SFX_OBJECT_CHANNEL_COUNT; i++) {
+                ch = &gSfxObjectChannels[i];
+                if (ch->handle == (u32)-1) {
+                    continue;
+                }
+                if (ch->hasPosition != 0) {
+                    Sfx_UpdateObjectChannel3D(ch);
+                } else {
+                    fhSfxSetVolume(ch, ch->paused ? 0 : ch->volume);
+                }
+            }
+        }
     }
 
     if (mainGetBit(GAMEBIT_SHRINE_MUSIC_LOCK) != 0) {
@@ -457,6 +538,7 @@ void Sfx_PlayFromObjectEx(GameObject* obj, Vec* pos, u32 channel, u16 sfxId) {
     u16 requestedId = sfxId;
     u16 voiceId = fhKrystalRemapVoice(obj, sfxId);
     u16 trackId;
+    int userGroup = fhSfxUserGroup(obj, pos);
 
     sfxId = voiceId;
     tracksObj = 0;
@@ -512,6 +594,7 @@ void Sfx_PlayFromObjectEx(GameObject* obj, Vec* pos, u32 channel, u16 sfxId) {
     if (ch == NULL) {
         return;
     }
+    ch->fhUserGroup = userGroup;
     ch->sfxId = trackId;
     ch->channelMask = channelMask;
     ch->object = obj;
@@ -532,6 +615,9 @@ void Sfx_PlayFromObjectEx(GameObject* obj, Vec* pos, u32 channel, u16 sfxId) {
         Sfx_UpdateObjectChannel3D(ch);
     } else {
         ch->volume = 0x7f;
+        if (gFhSfxUserPct[userGroup] != 100) {
+            fhSfxSetVolume(ch, 0x7f);
+        }
     }
 }
 
@@ -684,6 +770,7 @@ SfxObjectChannel* Sfx_AllocObjectChannel(u16 fxId, u8 volume, double pitch, u8 p
         ch->nearDistance = 100.0f;
         ch->farDistance = 640.0f;
         ch->globalCtrlDisabled = globalCtrlDisabled;
+        ch->fhUserGroup = FH_SFX_USER_WORLD;
 
         ch->age = gSfxObjectChannelAge++;
         return ch;
@@ -756,7 +843,7 @@ void Sfx_UpdateObjectChannel3D(SfxObjectChannel* objectChannel) {
         }
         sndFXCtrl(objectChannel->handle, 0xa, (u8)pan);
         sndFXCtrl(objectChannel->handle, 0x83, (u8)fx);
-        sndFXCtrl(objectChannel->handle, 7, (u8)(objectChannel->paused ? 0 : level));
+        fhSfxSetVolume(objectChannel, (u8)(objectChannel->paused ? 0 : level));
     } else {
         int v;
         if (objectChannel->paused) {
@@ -764,7 +851,7 @@ void Sfx_UpdateObjectChannel3D(SfxObjectChannel* objectChannel) {
         } else {
             v = level;
         }
-        sndFXCtrl(objectChannel->handle, 7, (u8)v);
+        fhSfxSetVolume(objectChannel, (u8)v);
     }
 }
 

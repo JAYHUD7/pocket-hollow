@@ -22,6 +22,8 @@ f32 fhConfigDisplayAspect(void);
 int fhConfigFullscreen(void);
 int fhConfigVsync(void);
 int fhConfigFrameLimit(void);
+long long fhConfigFramePeriodNs(void);
+void fhConfigSetFrameLimit(int limit, long long periodNs);
 f32 fhConfigRenderScale(void);
 AuroraBackend fhConfigBackend(void);
 int fhConfigRevision(void);
@@ -43,6 +45,16 @@ extern "C" {
 void fhConfigPollLive(void);
 int fhConfigAmethystChar(void);
 int fhConfigAmValue(int idx);
+/* AUDIO tab: separate volumes for groups of sound effects, in percent */
+#define FH_SFX_USER_WORLD 0
+#define FH_SFX_USER_PLAYER 1
+#define FH_SFX_USER_TRICKY 2
+#define FH_SFX_USER_ENEMY 3
+#define FH_SFX_USER_MENU 4
+#define FH_SFX_USER_COUNT 5
+extern int gFhSfxUserPct[FH_SFX_USER_COUNT];
+extern int gFhSfxUserGen; /* changes whenever a volume is changed */
+void fhAudioSetUserVolumes(int master, int music, int voices, int effects, const int* sfxPct);
 #define FH_CHEAT_INF_HEALTH 13
 #define FH_CHEAT_INF_MAGIC 14
 #define FH_CHEAT_MAX_SCARABS 15
@@ -64,6 +76,8 @@ int fhConfigAmValue(int idx);
 #define FH_CHEAT_ARWING_INV 35
 #define FH_CHEAT_OFP_STRAIGHT 36
 #define FH_CHEAT_MAX_FUEL 37
+#define FH_OPT_ARWING_FOV 41 /* steps of +5 degrees */
+#define FH_OPT_NO_HEAT_WAVES 40 /* 1 = no full-screen heat haze */
 #define FH_ACH_COUNTER_KILLS 0
 #define FH_ACH_COUNTER_DEATHS 1
 #define FH_ACH_COUNTER_TRICKY_FED 2
@@ -90,6 +104,9 @@ int fhCMenuReqActive(void);
 void fhCMenuReqClear(void);
 int fhCMenuIsOpenNow(void);
 int fhConfigFovBoost(void);
+void fhConfigSetEnhance(int drawDistPct, int shadowHigh);
+float fhConfigDrawDistScale(void);
+int fhConfigShadowHigh(void);
 int fhConfigInvertCamY(void);
 int fhConfigInvertCamX(void);
 int fhConfigInvertStaffAimY(void);

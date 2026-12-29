@@ -468,7 +468,7 @@ void CameraModeNormal_updateWallAvoidance(CameraObject* camera, GameObject* targ
         if ((spin < -0x1e) || (spin > 0x1e)) {
             f32 rad;
 
-            rad = (3.1415927f * spin) / 32768.0f;
+            rad = (3.1415927f * spin) / 32768.0f * FH_FRAME_SCALE();
             cosv = mathSinf(rad);
             sinv = mathCosf(rad);
             t = dx * sinv - dz * cosv;
@@ -476,7 +476,7 @@ void CameraModeNormal_updateWallAvoidance(CameraObject* camera, GameObject* targ
             z = t * cosv + dz * sinv;
             camera->anim.worldPosZ = z + target->anim.worldPosZ;
         }
-        gCameraModeNormalState->avoidanceYawOffset *= 0.9f;
+        gCameraModeNormalState->avoidanceYawOffset *= FH_DAMP_SMOOTH(0.9f);
         if ((gCameraModeNormalState->avoidanceYawOffset < 0.5f) &&
             (gCameraModeNormalState->avoidanceYawOffset > -0.5f)) {
             gCameraModeNormalState->avoidanceYawOffset = 0.0f;
@@ -499,6 +499,11 @@ void CameraModeNormal_updateSettings(CameraObject* camera) {
         }
         ratio = (f32)(gCameraModeNormalState->transitionDuration - gCameraModeNormalState->transitionTimer) /
                 (f32)(s32)gCameraModeNormalState->transitionDuration;
+        if (gFhHighRate && gCameraModeNormalState->transitionTimer > 0) {
+            /* the timer counts whole ticks: add the part of the current tick already drawn so the blend
+             * (distance, height, fov) moves on every frame; it still ends on the same tick */
+            ratio += (gFhPhase1 - floorf(gFhPhase1)) / (f32)(s32)gCameraModeNormalState->transitionDuration;
+        }
         curve[0] = 0.0f;
         curve[1] = 1.0f;
         curve[2] = 0.0f;
@@ -693,10 +698,14 @@ void CameraModeNormal_updateSlide(CameraObject* camera, GameObject* target, f32 
                               state->baddie.curvesCollision.surfaceNormalY,
                               state->baddie.curvesCollision.surfaceNormalZ, &outX, &outY, &outZ);
         angle = 0x4000 - (getAngle((f64)outY, outZ) & 0xffff);
+        /* above 60 fps: same whole step per tick, spread over the drawn frames (the camera height follows it) */
         gCameraModeNormalState->slideAngle +=
-            (int)(framesThisStep * ((int)angle - gCameraModeNormalState->slideAngle)) >> 5;
+            gFhHighRate ? fhIStepPhase((f32)(((int)angle - gCameraModeNormalState->slideAngle) >> 5))
+                        : (int)(framesThisStep * ((int)angle - gCameraModeNormalState->slideAngle)) >> 5;
     } else {
-        gCameraModeNormalState->slideAngle -= (int)(gCameraModeNormalState->slideAngle * framesThisStep) >> 5;
+        gCameraModeNormalState->slideAngle -=
+            gFhHighRate ? fhIStepPhase((f32)(gCameraModeNormalState->slideAngle >> 5))
+                        : (int)(gCameraModeNormalState->slideAngle * framesThisStep) >> 5;
     }
     slideAngleCur = gCameraModeNormalState->slideAngle;
     if (slideAngleCur < 0) {
@@ -715,18 +724,18 @@ void CameraModeNormal_updateSlide(CameraObject* camera, GameObject* target, f32 
     if (target->anim.classId == 1) {
         if (playerGetProbeHitDist((GameObject*)(target)) <= 30.0f) {
             step = 0.8f * gCameraModeNormalState->maxDistance - gCameraModeNormalState->lowerHeightOffset;
-            step *= 0.05f;
-            if (step > 10.0f) {
-                step = 10.0f;
+            step *= FH_LERP_K(0.05f);
+            if (step > 10.0f * FH_FRAME_SCALE()) {
+                step = 10.0f * FH_FRAME_SCALE();
             }
             gCameraModeNormalState->lowerHeightOffset = gCameraModeNormalState->lowerHeightOffset + step;
             if (gCameraModeNormalState->lowerHeightOffset > gCameraModeNormalState->maxDistance) {
                 gCameraModeNormalState->lowerHeightOffset = gCameraModeNormalState->maxDistance;
             }
             step = 0.8f * gCameraModeNormalState->maxDistance - gCameraModeNormalState->upperHeightOffset;
-            step *= 0.05f;
-            if (step > 10.0f) {
-                step = 10.0f;
+            step *= FH_LERP_K(0.05f);
+            if (step > 10.0f * FH_FRAME_SCALE()) {
+                step = 10.0f * FH_FRAME_SCALE();
             }
             gCameraModeNormalState->upperHeightOffset = gCameraModeNormalState->upperHeightOffset + step;
             if (gCameraModeNormalState->upperHeightOffset > gCameraModeNormalState->maxDistance) {
@@ -734,24 +743,24 @@ void CameraModeNormal_updateSlide(CameraObject* camera, GameObject* target, f32 
             }
         } else {
             step = gCameraModeNormalState->baseLowerHeightOffset - gCameraModeNormalState->lowerHeightOffset;
-            step *= 0.05f;
-            if (step > -0.1f) {
-                step = -0.1f;
+            step *= FH_LERP_K(0.05f);
+            if (step > -0.1f * FH_FRAME_SCALE()) {
+                step = -0.1f * FH_FRAME_SCALE();
             }
-            if (step < -10.0f) {
-                step = -10.0f;
+            if (step < -10.0f * FH_FRAME_SCALE()) {
+                step = -10.0f * FH_FRAME_SCALE();
             }
             gCameraModeNormalState->lowerHeightOffset = gCameraModeNormalState->lowerHeightOffset + step;
             if (gCameraModeNormalState->lowerHeightOffset < gCameraModeNormalState->baseLowerHeightOffset) {
                 gCameraModeNormalState->lowerHeightOffset = gCameraModeNormalState->baseLowerHeightOffset;
             }
             step = gCameraModeNormalState->baseUpperHeightOffset - gCameraModeNormalState->upperHeightOffset;
-            step *= 0.05f;
-            if (step > -0.1f) {
-                step = -0.1f;
+            step *= FH_LERP_K(0.05f);
+            if (step > -0.1f * FH_FRAME_SCALE()) {
+                step = -0.1f * FH_FRAME_SCALE();
             }
-            if (step < -10.0f) {
-                step = -10.0f;
+            if (step < -10.0f * FH_FRAME_SCALE()) {
+                step = -10.0f * FH_FRAME_SCALE();
             }
             gCameraModeNormalState->upperHeightOffset = gCameraModeNormalState->upperHeightOffset + step;
             if (gCameraModeNormalState->upperHeightOffset < gCameraModeNormalState->baseUpperHeightOffset) {
@@ -791,7 +800,7 @@ void CameraModeNormal_updateSlide(CameraObject* camera, GameObject* target, f32 
         step = 0.0f;
     }
     approach = step = interpolate((f64)step, gCameraModeNormalState->heightAdjustRate, timeDelta);
-    if ((f32)approach > -0.1f && (f32)approach < 0.1f) {
+    if ((f32)approach > -0.1f * FH_FRAME_SCALE() && (f32)approach < 0.1f * FH_FRAME_SCALE()) {
         step = 0.0f;
     }
     camera->anim.worldPosY = camera->anim.worldPosY + step;
@@ -824,8 +833,8 @@ void CameraModeNormal_updatePitch(f32 targetY, f32 dist, CameraObject* camera) {
         pitchDelta += 0xffff;
     }
     camera->anim.rotY =
-        (s16)(camera->anim.rotY + (int)interpolate((f64)(f32)pitchDelta,
-                                                   (f64)(1.0f / gCameraModeNormalState->yawResponseFrames), timeDelta));
+        (s16)(camera->anim.rotY + (int)FH_ISTEP_FRAC(interpolate((f64)(f32)pitchDelta,
+                                                   (f64)(1.0f / gCameraModeNormalState->yawResponseFrames), timeDelta)));
 }
 
 void CameraModeNormal_follow(CameraObject* camera, ObjAnimComponent* target) {
@@ -903,11 +912,11 @@ void CameraModeNormal_follow(CameraObject* camera, ObjAnimComponent* target) {
     ratio = PSVECMag((Vec*)&target->velocityX);
     speed = 1.5f * timeDelta;
     speed = ratio * speed;
-    if (speed < 1.0f) {
-        speed = 1.0f;
+    if (speed < 1.0f * FH_FRAME_SCALE()) {
+        speed = 1.0f * FH_FRAME_SCALE();
     }
     dist = dist < 0.0f ? 0.0f : (dist > speed ? speed : dist);
-    dist = dist < 0.0f ? 0.0f : (dist > 20.0f ? 20.0f : dist);
+    dist = dist < 0.0f ? 0.0f : (dist > 20.0f * FH_FRAME_SCALE() ? 20.0f * FH_FRAME_SCALE() : dist);
     camera->anim.localPosX = dx * dist + camera->anim.localPosX;
     camera->anim.localPosZ = dy * dist + camera->anim.localPosZ;
 
@@ -1071,7 +1080,7 @@ void CameraModeNormal_update(CameraObject* camera) {
         if (recenter) {
             f32 behindYaw = ((f32)target[0]->anim.rotX * 3.1415927f / 32768.0f) + 3.1415927f;
             f32 diff = atan2f(sinf(behindYaw - sAmWorldYaw), cosf(behindYaw - sAmWorldYaw));
-            sAmWorldYaw += diff * 0.22f; sAmFreePitch += (0.18f - sAmFreePitch) * 0.22f;
+            sAmWorldYaw += diff * FH_LERP_K(0.22f); sAmFreePitch += (0.18f - sAmFreePitch) * FH_LERP_K(0.22f);
         } else if (sAmFreeOn && !fhCMenuIsOpenNow()) {
             s8 rcx = fhPadGetRawCX(), rcy = fhPadGetRawCY();
             const f32 camSens = (f32)fhConfigCam360SensPct() / 100.0f;
@@ -1119,7 +1128,7 @@ void CameraModeNormal_update(CameraObject* camera) {
     }
     if (gCameraModeNormalState->clampFlags.distanceClamped != 0) {
         if ((gCameraModeNormalState->targetActionFlags == 1) || (camera->cameraCollisionActive != 0)) {
-            gCameraModeNormalState->wallAvoidanceTimer += 1;
+            gCameraModeNormalState->wallAvoidanceTimer += gFhTickStep;
         } else {
             gCameraModeNormalState->wallAvoidanceTimer = 0;
         }
@@ -1141,7 +1150,7 @@ void CameraModeNormal_update(CameraObject* camera) {
     }
     if (gCameraModeNormalState->wallAvoidanceFlags.active == 0) {
         if ((gCameraModeNormalState->targetActionFlags & 0x10) != 0) {
-            gCameraModeNormalState->collisionProbeTimer += 1;
+            gCameraModeNormalState->collisionProbeTimer += gFhTickStep;
         } else {
             gCameraModeNormalState->collisionProbeTimer = 0;
         }
@@ -1176,10 +1185,11 @@ void CameraModeNormal_update(CameraObject* camera) {
     if ((int)angleDelta < -0x8000) {
         angleDelta = angleDelta + 0xffff;
     }
-    val = interpolate((f32)(int)angleDelta, 1.0f / (f32)(u32)gCameraModeNormalState->yawResponseFrames, timeDelta);
+    /* whole-number angles: above 60 fps this frame's small share would truncate (pitch dead-band 4x wider at 240) */
+    val = FH_ISTEP_FRAC(interpolate((f32)(int)angleDelta, 1.0f / (f32)(u32)gCameraModeNormalState->yawResponseFrames, timeDelta));
     camera->anim.rotY = camera->anim.rotY + val;
     CameraModeNormal_updateTargetAction(camera, target[0]);
-    val = interpolate((f32)camera->anim.rotZ, 0.125f, timeDelta);
+    val = FH_ISTEP_FRAC(interpolate((f32)camera->anim.rotZ, 0.125f, timeDelta));
     camera->anim.rotZ = camera->anim.rotZ - val;
     Obj_TransformWorldPointToLocal(camera->anim.worldPosX, camera->anim.worldPosY, camera->anim.worldPosZ,
                                    &camera->anim.localPosX, &camera->anim.localPosY, &camera->anim.localPosZ,

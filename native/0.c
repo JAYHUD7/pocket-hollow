@@ -4,6 +4,8 @@
 #include "track/intersect_depth_state.h"
 #include "track/intersect_depth_read.h"
 #include "main/frame_timing.h"
+/* n per tick for visible motion: spread over the drawn frames above 60, exactly framesThisStep * n at 60 */
+#define GAMEUI_FRAME_ISTEP(n) (gFhHighRate ? fhIStepPhase((f32)(n)) : framesThisStep * (n))
 #include "main/pi_dolphin.h"
 #include "main/dll/player.h"
 #include "game/objects/object.h"
@@ -2663,6 +2665,7 @@ void pauseMenuDrawStatus(void)
     f32 flashThreshold;
     f32 previousOpacity;
     s8 maxMagicDelta;
+    int maxMagicGrowing;
     f32 zero = 0.0f;
     int statuses[HUD_STATUS_COUNT];
 
@@ -2685,6 +2688,10 @@ void pauseMenuDrawStatus(void)
     {
         magicDelta = 0;
     }
+    if (gFhTickStep == 0)
+    {
+        magicDelta = 0;
+    }
     statuses[HUD_STATUS_MAGIC] = hud->statusPrevious[HUD_STATUS_MAGIC] - magicDelta;
     if (hud->statusPrevious[HUD_STATUS_MAX_MAGIC] - playerGetMaxMagic(player) < 0)
     {
@@ -2698,9 +2705,14 @@ void pauseMenuDrawStatus(void)
     {
         magicDelta = 0;
     }
+    maxMagicGrowing = (magicDelta != 0);
+    if (gFhTickStep == 0)
+    {
+        magicDelta = 0;
+    }
     maxMagicDelta = -magicDelta;
     statuses[HUD_STATUS_MAX_MAGIC] = hud->statusPrevious[HUD_STATUS_MAX_MAGIC] + maxMagicDelta;
-    if ((maxMagicDelta != 0) && (gHudStatusAlpha != zero) && (objIsCurModelNotZero(player) != 0) &&
+    if (maxMagicGrowing && (gHudStatusAlpha != zero) && (objIsCurModelNotZero(player) != 0) &&
         (mainGetBit(GAMEBIT_ITEM_Magic_Got) != 0))
     {
         Sfx_KeepAliveLoopedObjectSound(0, SFXTRIG_pda_compassbeep_3f0);
@@ -3179,7 +3191,7 @@ void hudDrawButtons(int cMenuArg0, int cMenuArg1, int cMenuArg2)
             }
             if (gHudAButtonFlashTimer != 0)
             {
-                gHudAButtonFlashTimer--;
+                gHudAButtonFlashTimer -= gFhTickStep;
             }
             if (gHudAButtonFlashTimer & 8)
             {
@@ -3248,7 +3260,7 @@ void hudDrawButtons(int cMenuArg0, int cMenuArg1, int cMenuArg2)
             }
             if (gHudBButtonFlashTimer != 0)
             {
-                gHudBButtonFlashTimer--;
+                gHudBButtonFlashTimer -= gFhTickStep;
             }
             if (gHudBButtonFlashTimer & 8)
             {
@@ -3313,7 +3325,7 @@ void hudDrawButtons(int cMenuArg0, int cMenuArg1, int cMenuArg2)
             }
             if (gHudYButtonIconScale > scaleT)
             {
-                dv = gHudYButtonIconScale - 0.1;
+                dv = gHudYButtonIconScale - 0.1 * FH_FRAME_SCALE();
                 if (scaleT > dv)
                 {
                     dv = scaleT;
@@ -3322,7 +3334,7 @@ void hudDrawButtons(int cMenuArg0, int cMenuArg1, int cMenuArg2)
             }
             else
             {
-                dv = 0.1 + gHudYButtonIconScale;
+                dv = 0.1 * FH_FRAME_SCALE() + gHudYButtonIconScale;
                 if (scaleT < dv)
                 {
                     dv = scaleT;
@@ -3331,7 +3343,7 @@ void hudDrawButtons(int cMenuArg0, int cMenuArg1, int cMenuArg2)
             }
             gYButtonIconAnim =
                 gYButtonIconAnim -
-                (gHudYButtonAnimDecayBias + (timeDelta * (gYButtonIconAnim - gHudYButtonAnimDecayBias)) / lbl_803DBA84);
+                (gHudYButtonAnimDecayBias * FH_FRAME_SCALE() + (timeDelta * (gYButtonIconAnim - gHudYButtonAnimDecayBias)) / lbl_803DBA84);
             if (gYButtonIconAnim > 0.0f)
             {
                 gHudYButtonIconScale = 1.0f;
@@ -3919,7 +3931,7 @@ void cMenuUpdateRingRotation(void)
     int t5;
     s16 rot;
 
-    step = (s16)(gCMenuRingSpinDir * (framesThisStep * 1000));
+    step = (s16)(gCMenuRingSpinDir * GAMEUI_FRAME_ISTEP(1000));
     if (step != 0)
     {
         uend = gCMenuRingAngleTarget;
@@ -4089,6 +4101,16 @@ typedef struct HeadDisplayEntry
     u16 unkA;
 } HeadDisplayEntry;
 
+/* screen static of the viewer panels: above 60 the pattern changes once per tick, as at 60, not on every frame */
+static int fhHudNoise(int slot) {
+    static u8 held[256];
+    slot &= 0xff;
+    if (!gFhHighRate || FH_TICK() || held[slot] == 0) {
+        held[slot] = (u8)(randomGetRange(0, 0x1e) + 1);
+    }
+    return (held[slot] - 1) << 1;
+}
+
 void headDisplayDraw(void)
 {
     s16 panelAlpha;
@@ -4118,7 +4140,7 @@ void headDisplayDraw(void)
                 gHeadDisplayActive = 0;
                 if ((s32)fhReadBE32(&((HeadDisplayEntry*)gHeadDisplayEntryTable)[gHeadDisplayEntryIdx].streamId) != -1)
                 {
-                    AudioStream_StopCurrent();
+                    AudioStream_StopCurrentVoice();
                     AudioStream_Nop(0);
                 }
             }
@@ -4199,7 +4221,7 @@ void headDisplayDraw(void)
         Camera_RebuildProjectionMatrix();
         Camera_ApplyFullViewport();
         GXSetScissor(0, 0, 0x280, 0x1e0);
-        gGameUiShimmerFrame += 1;
+        gGameUiShimmerFrame += gFhTickStep;
         wavePhaseA = wavePhaseB = lineOffset = 0;
         for (; lineOffset < (int)height; lineOffset += 4)
         {
@@ -4207,8 +4229,8 @@ void headDisplayDraw(void)
             wave = 0.02f * fsin16Approx((u16)(wavePhaseB + gGameUiShimmerFrame * 0xfa0)) + wave;
             waveAlpha = (int)((f32)(s16)panelAlpha * (0.4f + wave));
             clampedAlpha = waveAlpha < 0 ? 0 : waveAlpha;
-            noiseX = randomGetRange(0, 0x1e) << 1;
-            noiseY = randomGetRange(0, 0x1e) << 1;
+            noiseX = fhHudNoise(lineOffset + 0);
+            noiseY = fhHudNoise(lineOffset + 1);
             drawY = width;
             drawY += lineOffset;
             drawPartialTexture(hudTextures[84], 490.0f, (f32)drawY,
@@ -4218,8 +4240,8 @@ void headDisplayDraw(void)
             {
                 clampedAlpha = 0;
             }
-            noiseX = randomGetRange(0, 0x1e) << 1;
-            noiseY = randomGetRange(0, 0x1e) << 1;
+            noiseX = fhHudNoise(lineOffset + 2);
+            noiseY = fhHudNoise(lineOffset + 3);
             drawPartialTexture(hudTextures[84], 490.0f, (f32)(drawY + 2),
                                clampedAlpha > 0xff ? 0xff : clampedAlpha, 0x100, 0x78, 2, noiseY, noiseX);
             wavePhaseA += 0x3520;
@@ -5375,7 +5397,7 @@ void timeListDraw(int unused1, int unused2, int unused3)
         s16 ang;
         int pulse;
         int a, b;
-        gTimeListPulseAngle += gTimeListPulseAngleStep;
+        gTimeListPulseAngle += FH_ISTEP(gTimeListPulseAngleStep);
         ang = gTimeListPulseAngle;
         pulse = (int)(gTimeListPulseAmplitude * fsin16Precise((u16)ang) + gTimeListPulseBias);
         if (gTimeListPromptSelection == 1)
@@ -5437,7 +5459,7 @@ void highScoreScreenDraw(int p1, int p2, int p3)
     int pulse;
     char buf[0x20];
 
-    gHighScorePulseAngle += gHighScorePulseAngleStep;
+    gHighScorePulseAngle += FH_ISTEP(gHighScorePulseAngleStep);
     pulse = (int)(gHighScorePulseAmplitude * fsin16Precise((u16)gHighScorePulseAngle) + gHighScorePulseBias);
     h = (s16)box->height;
     w = (s16)box->width;
@@ -5864,7 +5886,7 @@ void pauseMenuUpdate(void)
             break;
         default:
         {
-            int t = gPauseMenuPodiumRamp + framesThisStep * 0x32;
+            int t = gPauseMenuPodiumRamp + GAMEUI_FRAME_ISTEP(0x32);
             if (t > 0x400)
             {
                 t = 0x400;
@@ -5953,7 +5975,7 @@ void pauseMenuUpdate(void)
                 f32 dt = gHudCommAlertBeepTimer;
                 f32 nt = dt + timeDelta;
                 gHudCommAlertBeepTimer = nt;
-                if (gHudCommAlertTimer == 1 || nt >= 30.0f)
+                if ((gHudCommAlertTimer == 1 && FH_TICK()) || nt >= 30.0f)
                 {
                     gHudCommAlertBeepTimer = 0.0f;
                     Sfx_PlayFromObject(0, SFXTRIG_scabshort32);
@@ -6031,7 +6053,7 @@ void pauseMenuUpdate(void)
             }
             else
             {
-                gPauseMenuRingExpand += framesThisStep * 0x28;
+                gPauseMenuRingExpand += GAMEUI_FRAME_ISTEP(0x28);
                 if (gPauseMenuRingExpand > 0x400)
                 {
                     gPauseMenuRingExpand = 0x400;
@@ -6110,7 +6132,7 @@ void pauseMenuUpdate(void)
         }
         case 2:
         {
-            s16 t = (s16)(gPauseMenuPodiumRamp - framesThisStep * 0x32);
+            s16 t = (s16)(gPauseMenuPodiumRamp - GAMEUI_FRAME_ISTEP(0x32));
             gPauseMenuPodiumRamp = t;
             if (t < 0)
             {
@@ -6122,7 +6144,7 @@ void pauseMenuUpdate(void)
                 pauseMenuState = 0;
                 if (player == 0 || playerIsDead(player) == 0)
                 {
-                    AudioStream_StopCurrent();
+                    AudioStream_StopCurrentVoice();
                 }
                 gameUiFreeHudAnims(gGameUiHudAnimObjects);
                 Music_Trigger(MUSICTRIG_cldrnr_tune1, 0);
@@ -6133,7 +6155,7 @@ void pauseMenuUpdate(void)
                 pauseMenuAnimateCarousel();
             }
             {
-                s16 v = (s16)(gPauseMenuRingExpand - framesThisStep * 0x50);
+                s16 v = (s16)(gPauseMenuRingExpand - GAMEUI_FRAME_ISTEP(0x50));
                 gPauseMenuRingExpand = v;
                 if (v < 0)
                 {
@@ -6527,7 +6549,7 @@ int pauseMenuUpdateMapScroll(void)
     if (gPauseMenuMapSwivelVel > 0.0f)
     {
         f32 prev = gPauseMenuMapSwivelAngle;
-        gPauseMenuMapSwivelAngle = prev + gPauseMenuMapSwivelVel;
+        gPauseMenuMapSwivelAngle = prev + gPauseMenuMapSwivelVel * FH_FRAME_SCALE();
         if (gPauseMenuMapSwivelAngle >= 16384.0f)
         {
             gPauseMenuMapBackSide ^= 1;
@@ -6544,7 +6566,7 @@ int pauseMenuUpdateMapScroll(void)
     if (gPauseMenuMapSwivelVel < 0.0f)
     {
         f32 prev = gPauseMenuMapSwivelAngle;
-        gPauseMenuMapSwivelAngle = prev + gPauseMenuMapSwivelVel;
+        gPauseMenuMapSwivelAngle = prev + gPauseMenuMapSwivelVel * FH_FRAME_SCALE();
         if (gPauseMenuMapSwivelAngle < -16384.0f)
         {
             gPauseMenuMapBackSide ^= 1;
@@ -6635,7 +6657,7 @@ void pauseMenuUpdateFadeAndBack(void)
         }
     }
 
-    gPauseMenuRingExpand -= framesThisStep * 0x50;
+    gPauseMenuRingExpand -= GAMEUI_FRAME_ISTEP(0x50);
     if (gPauseMenuRingExpand < 0)
         gPauseMenuRingExpand = 0;
     pauseMenuAnimateCarousel();
@@ -6658,7 +6680,7 @@ void pauseMenuRunSubmenu(int p1)
             buttonDisable(0, 0x300);
             gPauseMenuSlideVel = -0x28;
         }
-        gPauseMenuSlideOut += gPauseMenuSlideVel;
+        gPauseMenuSlideOut += FH_ISTEP(gPauseMenuSlideVel);
         gPauseMenuSlideOut = (gPauseMenuSlideOut > 0x200) ? 0x200 : gPauseMenuSlideOut;
         gPauseMenuSlideOut = (gPauseMenuSlideOut < 0) ? 0 : gPauseMenuSlideOut;
     }
@@ -6920,14 +6942,28 @@ void pauseMenuAnimateCarousel(void)
     {
         delta = (delta + 0x10000) - 1;
     }
-    gPauseMenuSwivelAngle += delta / 7;
+    gPauseMenuSwivelAngle += gFhHighRate ? (int)((f32)delta * FH_LERP_K(1.0f / 7.0f)) : delta / 7;
     gPauseMenuPodiumSpinFrame += framesThisStep;
+    if (gFhHighRate)
+    {
+        /* same spin and bob, taken at the position inside the tick so they move on every drawn frame */
+        f32 spinFrame = (f32)gPauseMenuPodiumSpinFrame + (gFhPhase1 - (f32)(int)gFhPhase1);
+        gGameUiCommunicatorObjects[0]->anim.rotX = (s16)(int)(spinFrame * 512.0f);
+        gGameUiCommunicatorObjects[0]->anim.rotZ =
+            400.0f * mathSinf(gGameUiPi * (spinFrame * 1000.0f) / gGameUiAngleDivisor);
+        gGameUiCommunicatorObjects[0]->anim.localPosY =
+            (f32)(0.05 * mathSinf(gGameUiPi * (spinFrame * 400.0f) / gGameUiAngleDivisor) +
+                  gPauseMenuPodiumBaseY);
+    }
+    else
+    {
     gGameUiCommunicatorObjects[0]->anim.rotX = (s16)(gPauseMenuPodiumSpinFrame << 9);
     gGameUiCommunicatorObjects[0]->anim.rotZ =
         400.0f * mathSinf(gGameUiPi * (f32)(gPauseMenuPodiumSpinFrame * 1000) / gGameUiAngleDivisor);
     gGameUiCommunicatorObjects[0]->anim.localPosY =
         (f32)(0.05 * mathSinf(gGameUiPi * (f32)(gPauseMenuPodiumSpinFrame * 400) / gGameUiAngleDivisor) +
               gPauseMenuPodiumBaseY);
+    }
     {
         int d = 0x400 - gPauseMenuPodiumRamp;
         GameObject* podium = gGameUiCommunicatorObjects[0];
@@ -7196,7 +7232,7 @@ void mapScreenDrawHud(int unused1, int unused2, int unused3)
                 gameTextShow(hint);
             }
         }
-        gGameUiShimmerFrame++;
+        gGameUiShimmerFrame += gFhTickStep;
         drawTexture(((HudTextures*)hudTextures)->tex28, 475.0f, 45.0f, panelAlpha, 0x100);
         drawScaledTexture(((HudTextures*)hudTextures)->tex34, 480.0f, 45.0f, panelAlpha, 0x100, 0x82, 5,
                           0);
@@ -7228,14 +7264,14 @@ void mapScreenDrawHud(int unused1, int unused2, int unused3)
                 shimmer = shimmerScale * fsin16Approx((u16)(gGameUiShimmerFrame * 0xfa0 + phaseB)) + shimmer;
                 rawAlpha = (int)(panelAlpha * (0.4f + shimmer));
                 alpha0 = rawAlpha < 0 ? 0 : rawAlpha;
-                jitter1 = randomGetRange(0, 0x1e) << 1;
-                jitter0 = randomGetRange(0, 0x1e) << 1;
+                jitter1 = fhHudNoise(row + 0);
+                jitter0 = fhHudNoise(row + 1);
                 drawPartialTexture(textures->tex150, 480.0f, row + 0x32, alpha0 > 0xff ? 0xff : alpha0, 0x100,
                                    0x82, 2, jitter0, jitter1);
                 rawAlpha = (int)(panelAlpha * (0.3f + shimmer));
                 alpha1 = rawAlpha < 0 ? 0 : rawAlpha;
-                jitter1 = randomGetRange(0, 0x1e) << 1;
-                jitter0 = randomGetRange(0, 0x1e) << 1;
+                jitter1 = fhHudNoise(row + 2);
+                jitter0 = fhHudNoise(row + 3);
                 drawPartialTexture(textures->tex150, 480.0f, row + 0x34, alpha1 > 0xff ? 0xff : alpha1, 0x100,
                                    0x82, 2, jitter0, jitter1);
                 phaseA += 0x3520;
@@ -8006,6 +8042,17 @@ void cMenuRun(void)
         }
     }
 
+#ifndef __ANDROID__
+    {
+        /* PC test only ("use" command): the same one-frame item use a menu press makes */
+        extern int gFhTestUseItem;
+        if (gFhTestUseItem != 0)
+        {
+            gCMenuActivatedId = (s16)gFhTestUseItem;
+            gFhTestUseItem = 0;
+        }
+    }
+#endif
     if (cMenuEnabled != 0)
     {
         cMenuUpdateRingRotation();
@@ -8606,7 +8653,7 @@ void GameUI_frameEnd(void)
         if (cMenuEnabled != 0)
             cMenuUpdateAnims();
         hudUpdateMinimapReveal();
-        gCMenuOpenFrames++;
+        gCMenuOpenFrames += gFhTickStep;
         if (gCMenuOpenFrames > 2)
             gCMenuOpenFrames = 2;
 

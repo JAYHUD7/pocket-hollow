@@ -1030,6 +1030,68 @@ void* modelLoad_layoutBuffers(u8* p, int b, int isType1, u8* c)
     return out2;
 }
 
+/* Tail / hanging chain physics above 60 fps: the original step runs unchanged, once per tick, and the drawn frames blend
+ * between the last two steps. Each step's bend per joint is kept as a rotation vector (axis * angle) in the parent
+ * joint's space, in room added behind the entry's nodes: [joint][0] = the step before, [joint][1] = the last step. */
+typedef struct FhChainBend
+{
+    Vec step[2];
+} FhChainBend;
+
+static FhChainBend* fhChainBends(ObjModelChainEntry* entry)
+{
+    return (FhChainBend*)(entry->nodes + entry->nodeCount + 1);
+}
+
+static void fhChainStoreBend(ObjModelChainEntry* entry, int joint, const Vec* axis, f32 angle)
+{
+    FhChainBend* bend = &fhChainBends(entry)[joint];
+    f32 len = angle != 0.0f ? sqrtf(axis->x * axis->x + axis->y * axis->y + axis->z * axis->z) : 0.0f;
+    f32 k = len > 1e-6f ? angle / len : 0.0f;
+    bend->step[0] = bend->step[1];
+    bend->step[1].x = k != 0.0f ? axis->x * k : 0.0f;
+    bend->step[1].y = k != 0.0f ? axis->y * k : 0.0f;
+    bend->step[1].z = k != 0.0f ? axis->z * k : 0.0f;
+}
+
+static void fhChainDraw(ObjModel* model, ModelFileHeader* file, ObjModelChainEntry* entry, f32 t)
+{
+    FhChainBend* bends = fhChainBends(entry);
+    Mtx tmp;
+    int i;
+
+    PSMTXCopy(modelGetBoneMtx(model, ((ModelBone*)file->jointData)[entry->desc->jointIndices[0]].parent), tmp);
+    for (i = 0; i < entry->nodeCount; i++)
+    {
+        MtxPtr m = modelGetBoneMtx(model, entry->desc->jointIndices[i]);
+        const Vec* a = &bends[i].step[0];
+        const Vec* b = &bends[i].step[1];
+        Vec axis;
+        Vec out;
+        f32 angle;
+
+        axis.x = a->x + (b->x - a->x) * t;
+        axis.y = a->y + (b->y - a->y) * t;
+        axis.z = a->z + (b->z - a->z) * t;
+        angle = sqrtf(axis.x * axis.x + axis.y * axis.y + axis.z * axis.z);
+        PSMTXMultVec(tmp, &entry->nodes[i].localOffset, &out);
+        if (angle > 1e-5f)
+        {
+            PSMTXRotAxisRad(m, &axis, angle);
+        }
+        else
+        {
+            PSMTXIdentity(m);
+        }
+        PSMTXConcat(tmp, m, m);
+        m[0][3] = out.x;
+        m[1][3] = out.y;
+        m[2][3] = out.z;
+        PSMTXCopy(m, tmp);
+        PSMTXCopy(m, entry->nodes[i].mtx);
+    }
+}
+
 static void modelChainUpdateNodesPassive(ObjModel* model, ModelFileHeader* file, ObjModelChain* chain,
                                          ObjModelChainEntry* entry)
 {
@@ -1166,10 +1228,12 @@ static void modelChainUpdateNodes(ObjModel* model, ModelFileHeader* file, ObjMod
             PSMTXTranspose(tmp, mt);
             PSMTXMultVecSR(mt, &axis, &axis);
             PSMTXRotAxisRad(m, &axis, acosf(dot));
+            fhChainStoreBend(entry, i - 1, &axis, acosf(dot));
         }
         else
         {
             PSMTXIdentity(m);
+            fhChainStoreBend(entry, i - 1, &axis, 0.0f);
         }
         PSMTXConcat(tmp, m, m);
         m[0][3] = out.x;
@@ -1297,11 +1361,31 @@ void ObjModelChain_Update(ObjModel* model, ModelFileHeader* file, ObjModelChain*
         i = 0;
         for (; i < chain->count; i++)
         {
-            if (chain->firstUpdateDone == 0)
+            const int first = chain->firstUpdateDone == 0;
+            if (first)
             {
                 modelChainInitNodesFromJoints(model, file, &chain->entries[i]);
             }
-            if (getHudHiddenFrameCount() == 0)
+            if (gFhHighRate)
+            {
+                ObjModelChainEntry* entry = &chain->entries[i];
+                const int hidden = getHudHiddenFrameCount() != 0;
+                if (first || (FH_TICK() && !hidden))
+                {
+                    modelChainApplyDampingAndJitter(model, file, chain, entry);
+                    modelChainUpdateNodes(model, file, chain, entry, callback, i);
+                    if (first)
+                    {
+                        int k;
+                        for (k = 0; k < entry->nodeCount; k++)
+                        {
+                            fhChainBends(entry)[k].step[0] = fhChainBends(entry)[k].step[1];
+                        }
+                    }
+                }
+                fhChainDraw(model, file, entry, hidden ? 1.0f : gFhPhase1 - (f32)(int)gFhPhase1);
+            }
+            else if (getHudHiddenFrameCount() == 0)
             {
                 modelChainApplyDampingAndJitter(model, file, chain, &chain->entries[i]);
                 modelChainUpdateNodes(model, file, chain, &chain->entries[i], callback, i);
@@ -1371,7 +1455,9 @@ ObjModelChain* ObjModelChain_Alloc(void* models, int count)
     {
         state->entries[i].desc = p[i];
         state->entries[i].nodeCount = p[i]->nodeCount;
-        state->entries[i].nodes = mmAlloc((state->entries[i].nodeCount + 1) * sizeof(ObjModelChainNode), 0x1a, 0);
+        state->entries[i].nodes = mmAlloc((state->entries[i].nodeCount + 1) * sizeof(ObjModelChainNode) +
+                                                state->entries[i].nodeCount * sizeof(FhChainBend), 0x1a, 0);
+        memset(fhChainBends(&state->entries[i]), 0, state->entries[i].nodeCount * sizeof(FhChainBend));
     }
     state->stiffness = 0.12f;
     state->damping = 0.675f;

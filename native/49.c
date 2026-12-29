@@ -331,7 +331,7 @@ __attribute__((noinline)) int Minimap_update(void) {
             (player->objectFlags & OBJECT_OBJFLAG_PARENT_SLACK) != 0 || objIsCurModelNotZero(player) == 0 ||
             pauseMenuState != 0 || gTimeListPromptSelection != 0) {
             mapTextureId = 0;
-            gMinimapFadeAlpha -= 0x20;
+            gMinimapFadeAlpha -= FH_ISTEP(0x20);
             n = gMinimapFadeAlpha;
             if (n < 0) {
                 n = 0;
@@ -339,7 +339,7 @@ __attribute__((noinline)) int Minimap_update(void) {
                 n = 0xff;
             }
             gMinimapFadeAlpha = n;
-            gMinimapBoxWidth -= 10;
+            gMinimapBoxWidth -= FH_ISTEP(10);
             n = gMinimapBoxWidth;
             if (n < 0) {
                 n = 0;
@@ -347,7 +347,7 @@ __attribute__((noinline)) int Minimap_update(void) {
                 n = 500;
             }
             gMinimapBoxWidth = n;
-            gMinimapBoxHeight -= 10;
+            gMinimapBoxHeight -= FH_ISTEP(10);
             n = gMinimapBoxHeight;
             if (n < 0) {
                 n = 0;
@@ -356,7 +356,7 @@ __attribute__((noinline)) int Minimap_update(void) {
             }
             gMinimapBoxHeight = n;
         } else {
-            gMinimapBoxHeight += 10;
+            gMinimapBoxHeight += FH_ISTEP(10);
             n = gMinimapBoxHeight;
             if (n < 0) {
                 n = 0;
@@ -364,7 +364,7 @@ __attribute__((noinline)) int Minimap_update(void) {
                 n = 100;
             }
             gMinimapBoxHeight = n;
-            gMinimapFadeAlpha += 0x20;
+            gMinimapFadeAlpha += FH_ISTEP(0x20);
             n = gMinimapFadeAlpha;
             if (n < 0) {
                 n = 0;
@@ -374,13 +374,13 @@ __attribute__((noinline)) int Minimap_update(void) {
             gMinimapFadeAlpha = n;
         }
         if (gMinimapLoadedMapId == mapTextureId) {
-            gMinimapContentAlpha += 0x20;
+            gMinimapContentAlpha += FH_ISTEP(0x20);
             gMinimapContentAlpha = (s16)((gMinimapContentAlpha < 0) ? 0
                                                                     : (s16)((gMinimapContentAlpha > gMinimapFadeAlpha)
                                                                                 ? gMinimapFadeAlpha
                                                                                 : gMinimapContentAlpha));
         } else {
-            gMinimapContentAlpha -= 0x20;
+            gMinimapContentAlpha -= FH_ISTEP(0x20);
             if (gMinimapContentAlpha < 0) {
                 gMinimapContentAlpha = 0;
                 if (minimapTexture != NULL) {
@@ -767,7 +767,7 @@ void Minimap_frameStart(void) {
         }
     } else {
         if (gMinimapAreaNameDelay != 0) {
-            gMinimapAreaNameDelay = gMinimapAreaNameDelay - 1;
+            gMinimapAreaNameDelay = gMinimapAreaNameDelay - gFhTickStep;
         }
         if ((*gGameUIInterface)->isItemBeingUsed(0xc8d) != 0) {
             gMinimapEnabled = 1 - gMinimapEnabled;
@@ -836,7 +836,7 @@ void Minimap_frameStart(void) {
                         : ((gMinimapZoomStep > gMinimapZoomStepMax) ? gMinimapZoomStepMax : gMinimapZoomStep);
                 gMinimapZoomStep = t;
                 old = gMinimapZoom;
-                gMinimapZoom = old * t;
+                gMinimapZoom = old * FH_DAMP_SMOOTH(t);
                 t = (gMinimapZoom < gMinimapMinZoom)
                         ? gMinimapMinZoom
                         : ((gMinimapZoom > gMinimapMaxZoom) ? gMinimapMaxZoom : gMinimapZoom);
@@ -861,9 +861,9 @@ void Minimap_frameStart(void) {
                 gMinimapRadarTarget = objGetNearestTypeTo(FUEL_CELL_OBJECT_GROUP, player, &dist);
                 if ((void*)gMinimapRadarTarget != NULL) {
                     if (dist < 500.0f) {
-                        gMinimapBlipPulse += 1;
+                        gMinimapBlipPulse += gFhTickStep;
                         if (dist < 150.0f) {
-                            gMinimapBlipPulse += 1;
+                            gMinimapBlipPulse += gFhTickStep;
                         }
                     } else {
                         gMinimapBlipPulse = 0;
@@ -879,7 +879,7 @@ void Minimap_frameStart(void) {
                     if (angleDelta < -0x8000) {
                         angleDelta += 0xffff;
                     }
-                    gMinimapBlipObjects[1]->anim.rotZ = gMinimapBlipObjects[1]->anim.rotZ + angleDelta / 5;
+                    gMinimapBlipObjects[1]->anim.rotZ = gMinimapBlipObjects[1]->anim.rotZ + FH_ISTEP(angleDelta / 5);
                 }
                 break;
             case MINIMAP_VIEW_MODE_AREA_NAME:

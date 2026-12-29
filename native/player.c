@@ -1,5 +1,8 @@
 #include "main/dll/savegame_load.h"
 #include "foxhollow_config.h"
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
 #define BADDIE_MOVE_STATUS_SIGNED
 
 #include "main/dll/player.h"
@@ -124,6 +127,28 @@
 #include "track/intersect_render_setup.h"
 
 #define CLAMP_EXPR(value, low, high) ((value) < (low) ? (low) : ((value) > (high) ? (high) : (value)))
+
+/* Above 60 only: a fractional per-frame change `d` to whole-number state (yaw, pitch, lean), taken in whole
+ * steps spread over the tick instead of being truncated every drawn frame. */
+static inline int fhpStep(f32 d) {
+    int s = fhIStepPhase((d < 0.0f ? -d : d) * oneOverTimeDelta);
+    return d < 0.0f ? -s : s;
+}
+/* Above 60 only: whole-number state decayed toward 0 by the per-frame factor `keep`, rounding like 60 does. */
+static inline int fhpDecay(int x, f32 keep) {
+    int a = x < 0 ? -x : x;
+    int s = -fhIStepPhase(-(f32)a * (1.0f - keep) * oneOverTimeDelta);
+    if (s > a) {
+        s = a;
+    }
+    return x < 0 ? s - a : a - s;
+}
+#define FHP_DECAY(x, keep) (gFhHighRate ? (f32)fhpDecay((int)(x), (keep)) : (f32)(x) * (keep))
+/* Above 60 only: whole step toward a target `d` away that closes `frac` of the gap per tick (was d * frac per frame). */
+static inline int fhpApproach(int d, f32 frac) {
+    int s = fhIStepPhase((f32)(d < 0 ? -d : d) * (1.0f - fhPowDt(1.0f - frac)) * oneOverTimeDelta);
+    return d < 0 ? -s : s;
+}
 
 #undef BADDIE_MOVE_STATUS_SIGNED
 
@@ -531,7 +556,7 @@ void playerUpdatePathEffectCountdown(GameObject* obj, PlayerState* inner) {
     f32 mtx[12];
 
     u8 cnt = inner->stepDustCount;
-    if (cnt == 0) {
+    if (cnt == 0 || !FH_TICK()) {
         return;
     }
 
@@ -2523,6 +2548,11 @@ int objGetAnimState80A(GameObject* obj) {
     return 0;
 }
 
+/* PC test trace only */
+int fhPlayerSurfaceFlags(GameObject* obj) {
+    return ((PlayerState*)obj->extra)->baddie.curvesCollision.surfaceFlags;
+}
+
 void playerDisableHitDetect(GameObject* obj) {
     PlayerState* inner = obj->extra;
     inner->flags360 &= ~PLAYER_FLAG_HITDETECT;
@@ -2829,10 +2859,11 @@ int playerState41(GameObject* obj, PlayerState* state, f32 fv) {
     (*gPlayerInterface)->applyDirectionalVelocity((void*)obj, (void*)state, inner->inputHeading, fv, 1.0f);
     state->baddie.velSmoothTime = 16.0f;
     state->baddie.moveSpeed = 0.01f;
-    obj->anim.velocityY = inner->verticalVel * fv;
+    obj->anim.velocityY = inner->verticalVel * (gFhHighRate ? 1.0f : fv);
     if (state->baddie.inputMagnitude > 0.1f) {
         f32 ryaw = (f32)inner->targetYawRate * fv;
-        inner->targetYaw = (s16)((f32)inner->targetYaw + 182.044f * (ryaw / 32.0f));
+        inner->targetYaw = gFhHighRate ? (s16)(inner->targetYaw + fhpStep(182.044f * (ryaw / 32.0f)))
+                                       : (s16)((f32)inner->targetYaw + 182.044f * (ryaw / 32.0f));
         inner->yaw = inner->targetYaw;
     }
     playerUpdateLookAndLean(obj, (BaddieState*)state, inner, 0.0f);
@@ -2843,7 +2874,7 @@ int playerState40(GameObject* p1, PlayerState* obj) {
     if (obj->baddie.moveJustStartedA != 0) {
         obj->baddie.unk357 = 0;
     }
-    obj->baddie.unk357 += 1;
+    obj->baddie.unk357 += gFhTickStep;
     if (obj->baddie.moveDone != 0 && (s8)obj->baddie.unk357 > 0x1e) {
         obj->baddie.nextStateExitFn = playerStagedRestoreDefaultControl;
         return 2;
@@ -3494,8 +3525,9 @@ int playerStateStaffLiftRock(GameObject* obj, PlayerState* state, f32 fv) {
         int count;
         f32 prog;
         setAButtonIcon(2);
-        gPlayerLiftRockPullAccum -= 1.0f;
-        if (((inner->buttonsJustPressedIfNotBusy | fhHoldAMashPulse()) & PAD_BUTTON_A) != 0 || getCurSeqNo() != 0) {
+        gPlayerLiftRockPullAccum -= (f32)gFhTickStep;
+        if (((inner->buttonsJustPressedIfNotBusy | fhHoldAMashPulse()) & PAD_BUTTON_A) != 0 ||
+            (getCurSeqNo() != 0 && FH_TICK())) {
             buttonDisable(0, PAD_BUTTON_A);
             gPlayerStaffSfxTimer = gPlayerStaffSfxTimer - fv;
             if (gPlayerStaffSfxTimer < 0.0f) {
@@ -3521,9 +3553,10 @@ int playerStateStaffLiftRock(GameObject* obj, PlayerState* state, f32 fv) {
         }
         {
             f32 lh = (f32)(int)staffactivated_getLiftHeight(gPlayerInteractTarget);
-            count = (int)(lh + gPlayerLiftRockPullAccum);
+            count = gFhHighRate ? (int)(lh + (f32)fhIStepPhase(gPlayerLiftRockPullAccum))
+                                : (int)(lh + gPlayerLiftRockPullAccum);
         }
-        if (count <= 0) {
+        if (count <= 0 && (!gFhHighRate || gPlayerLiftRockPullAccum <= 0.0f)) {
             gPlayerLiftRockPullAccum = 0.0f;
             count = 0;
             ObjAnim_SetCurrentMove(obj, 0xb1, 0.0f, 0);
@@ -4042,11 +4075,11 @@ int playerStateFireLaser(GameObject* obj, PlayerState* state, f32 fv) {
         p->magic = (s16)val;
         gPlayerFireLaserCountdown = 30.0f;
     }
-    if (30.0f == gPlayerFireLaserCountdown || 25.0f == gPlayerFireLaserCountdown ||
-        20.0f == gPlayerFireLaserCountdown) {
+    if (FH_TICK() && (30.0f == gPlayerFireLaserCountdown || 25.0f == gPlayerFireLaserCountdown ||
+                      20.0f == gPlayerFireLaserCountdown)) {
         playerSpawnRapidFireLaser(obj, state, inner->aimInputZ, (f32)randomGetRange(-0xc8, 0xc8) / 100.0f);
     }
-    gPlayerFireLaserCountdown -= 1.0f;
+    gPlayerFireLaserCountdown -= (f32)gFhTickStep;
     if (gPlayerFireLaserCountdown < 0.0f) {
         state->baddie.nextStateExitFn = playerStagedEndIceSpellAndRestoreCamera;
         return 0x2d;
@@ -4530,7 +4563,8 @@ __attribute__((noinline)) int playerStateAimStaff(GameObject* obj, PlayerState* 
                 }
             }
         }
-        inner->targetYaw = -1000.0f * spin + (f32)(int)inner->targetYaw;
+        inner->targetYaw = gFhHighRate ? (f32)(fhIStepPhase(-1000.0f * spin) + (int)inner->targetYaw)
+                                       : -1000.0f * spin + (f32)(int)inner->targetYaw;
         {
             s16 targetYaw = inner->targetYaw;
             inner->yaw = targetYaw;
@@ -4849,7 +4883,8 @@ int playerStateAttack(GameObject* obj, PlayerState* state, f32 fv) {
         if (inner->moveSlotIndex >= 5 && inner->moveSlotIndex <= 9) {
             amt = (f32)inner->targetObjectBearing;
         } else {
-            amt = (f32)inner->targetObjectBearing / 12.0f;
+            amt = gFhHighRate ? (f32)fhpApproach(inner->targetObjectBearing, 1.0f / 12.0f)
+                              : (f32)inner->targetObjectBearing / 12.0f;
         }
         inner->targetYaw = (f32)(int)inner->targetYaw + amt;
         inner->yaw = inner->targetYaw;
@@ -4927,9 +4962,9 @@ int playerStateAttack(GameObject* obj, PlayerState* state, f32 fv) {
     }
     if ((slot->flags88 & 2) != 0 && inner->lastHitObject != NULL) {
         if (inner->hitCount < inner->hitCountMax) {
-            f32 t = inner->hitTimer - 1.0f;
+            f32 t = inner->hitTimer - (f32)gFhTickStep;
             inner->hitTimer = t;
-            if (t <= 0.0f) {
+            if (FH_TICK() && t <= 0.0f) {
                 ObjHits_RecordObjectHit(inner->lastHitObject, obj, 0xb, 1, 0);
                 (inner->hitCount)++;
                 inner->hitTimer = (f32)inner->hitInterval;
@@ -5125,7 +5160,7 @@ int playerState25(GameObject* obj, PlayerState* state, f32 updateRate) {
                     return 0x25;
                 }
             } else {
-                inner->gaitLevel -= 4;
+                inner->gaitLevel -= 4 * gFhTickStep;
             }
         } else {
             if (state->baddie.animSpeedC >= gPlayerAnimSpeedThresholds.gaitSpeedThresholds[idx + 1] && (s8)phase < 8) {
@@ -5133,7 +5168,7 @@ int playerState25(GameObject* obj, PlayerState* state, f32 updateRate) {
                     moveProgress = 0.0f;
                 }
                 if (state->baddie.animSpeedC < inner->maxSpeed) {
-                    inner->gaitLevel += 4;
+                    inner->gaitLevel += 4 * gFhTickStep;
                 }
             }
         }
@@ -5177,7 +5212,8 @@ int playerState25(GameObject* obj, PlayerState* state, f32 updateRate) {
             }
         }
     }
-    inner->targetYaw = (s16)(inner->targetYaw + (int)((f32)inner->targetObjectBearing / 24.0f));
+    inner->targetYaw = (s16)(inner->targetYaw + (gFhHighRate ? fhpApproach(inner->targetObjectBearing, 1.0f / 24.0f)
+                                                             : (int)((f32)inner->targetObjectBearing / 24.0f)));
     inner->yaw = inner->targetYaw;
     inner->flags360 |= 0x2000000LL;
     playerUpdateCameraTargetLookAngles(obj, state, inner);
@@ -5235,7 +5271,8 @@ int playerState24(GameObject* obj, PlayerState* state, f32 fv) {
         state->baddie.moveSpeed = 0.012f;
     }
 
-    inner->targetYaw += (int)((f32)inner->targetObjectBearing / 24.0f);
+    inner->targetYaw += gFhHighRate ? fhpApproach(inner->targetObjectBearing, 1.0f / 24.0f)
+                                    : (int)((f32)inner->targetObjectBearing / 24.0f);
     inner->yaw = inner->targetYaw;
     inner->flags360 |= 0x2000000LL;
     playerUpdateCameraTargetLookAngles(obj, state, inner);
@@ -5270,7 +5307,8 @@ int playerState23(GameObject* obj, PlayerState* state, f32 fv) {
         }
     }
     if (state->baddie.targetObj != NULL) {
-        inner->targetYaw = inner->targetYaw + (int)((f32)inner->targetObjectBearing / 24.0f);
+        inner->targetYaw = inner->targetYaw + (gFhHighRate ? fhpApproach(inner->targetObjectBearing, 1.0f / 24.0f)
+                                                           : (int)((f32)inner->targetObjectBearing / 24.0f));
         inner->yaw = inner->targetYaw;
     }
     state->baddie.animSpeedA = state->baddie.animSpeedA * powfBitEstimate(inner->animSpeedDecay, fv);
@@ -5319,7 +5357,8 @@ int playerState21(GameObject* obj, PlayerState* state, f32 fv) {
             if (d < -0x8000) {
                 d += 0xffff;
             }
-            inner->targetYaw += (d * (int)fv >> 3);
+            inner->targetYaw += gFhHighRate ? fhIStepPhase((f32)d * (1.0f - fhPowDt(0.875f)) * oneOverTimeDelta)
+                                            : (d * (int)fv >> 3);
             inner->yaw = inner->targetYaw;
         }
         break;
@@ -5343,7 +5382,8 @@ int playerState21(GameObject* obj, PlayerState* state, f32 fv) {
             if (d < -0x8000) {
                 d += 0xffff;
             }
-            inner->targetYaw += (d * (int)fv >> 3);
+            inner->targetYaw += gFhHighRate ? fhIStepPhase((f32)d * (1.0f - fhPowDt(0.875f)) * oneOverTimeDelta)
+                                            : (d * (int)fv >> 3);
             inner->yaw = inner->targetYaw;
         }
         break;
@@ -5666,7 +5706,7 @@ int playerState1D(GameObject* obj, PlayerState* state, f32 fv) {
             xT = 0.0f;
             yT = 0.0f;
         }
-        k = 0.1f;
+        k = gFhHighRate ? FH_LERP_K(0.1f) : 0.1f * 1.0f;
         inner->stickTargetX += k * (xT - inner->stickTargetX);
         inner->stickTargetY += k * (yT - inner->stickTargetY);
     }
@@ -5879,7 +5919,10 @@ int playerState1B(GameObject* obj, PlayerState* state, f32 fv) {
         inner->traveledDistance = state->baddie.animSpeedC * timeDelta + inner->traveledDistance;
         {
             f32 ph = state->baddie.animSpeedC;
-            if (ph < 0.01f && ph > -0.01f) {
+            /* Above 60 the speed builds up in smaller steps per drawn frame, so the "too slow, stop" cut-off
+             * has to shrink by the same share or the crawl can never get started (it could not at 240). */
+            f32 phStop = gFhHighRate ? 0.01f * (FH_LERP_K(0.1f) / 0.1f) : 0.01f;
+            if (ph < phStop && ph > -phStop) {
                 f32 zeroPh = 0.0f;
                 state->baddie.animSpeedC = zeroPh;
                 if (obj->anim.currentMove != 0x76) {
@@ -6077,7 +6120,8 @@ int playerStateOnCloudRunner(GameObject* obj, PlayerState* state) {
         }
         {
             f32 p = -1000.0f * d;
-            inner->targetYaw = (s16)(p * lbl_803DC6DC + (f32)inner->targetYaw);
+            inner->targetYaw = gFhHighRate ? (s16)(fhIStepPhase(p * lbl_803DC6DC) + inner->targetYaw)
+                                           : (s16)(p * lbl_803DC6DC + (f32)inner->targetYaw);
         }
         inner->yaw = inner->targetYaw;
     }
@@ -6086,8 +6130,8 @@ int playerStateOnCloudRunner(GameObject* obj, PlayerState* state) {
     } else {
         Object_ObjAnimSetSecondaryBlendMove(&obj->anim, 0x440, (int)(16384.0f * -inner->aimInputZ));
     }
-    inner->headPitch = (f32)inner->headPitch * powfBitEstimate(0.9f, timeDelta);
-    inner->headYaw = (f32)inner->headYaw * powfBitEstimate(0.85f, timeDelta);
+    inner->headPitch = FHP_DECAY(inner->headPitch, powfBitEstimate(0.9f, timeDelta));
+    inner->headYaw = FHP_DECAY(inner->headYaw, powfBitEstimate(0.85f, timeDelta));
     inner->bodyLeanHalf = -10240.0f * inner->aimInputX;
     inner->bodyLeanAngle = (s16)(inner->bodyLeanHalf >> 1);
     inner->flags360 &= ~PLAYER_FLAG_AIM_READY;
@@ -8353,7 +8397,7 @@ int playerState08(GameObject* obj, PlayerState* state, f32 fv) {
             inner->climbProbeResult = -1;
             inner->climbProbeStableCount = 0;
         } else if (c == inner->climbProbeResult) {
-            if (++inner->climbProbeStableCount > 200) {
+            if ((inner->climbProbeStableCount += gFhTickStep) > 200) {
                 inner->climbProbeStableCount = 200;
             }
         } else {
@@ -8723,7 +8767,9 @@ int playerState05(GameObject* obj, PlayerState* state) {
                 sub->userData2 = 1;
             }
             amt = interpolate((f32)inner->targetObjectBearing, 0.083333336f, timeDelta);
-            inner->targetYaw = (f32)inner->targetYaw + amt;
+            inner->targetYaw = gFhHighRate
+                                   ? (f32)(inner->targetYaw + fhpApproach(inner->targetObjectBearing, 0.083333336f))
+                                   : (f32)inner->targetYaw + amt;
             inner->yaw = inner->targetYaw;
         }
         if (obj->anim.currentMoveProgress > 0.8f) {
@@ -9083,7 +9129,8 @@ int playerStateMoving(GameObject* obj, PlayerState* state, f32 fv) {
                 if (inner->targetYawRate < 0) {
                     d = -d;
                 }
-                inner->targetYaw = (s16)(182.044f * d + (f32)inner->targetYaw);
+                inner->targetYaw = gFhHighRate ? (s16)(fhpStep(182.044f * d) + inner->targetYaw)
+                                               : (s16)(182.044f * d + (f32)inner->targetYaw);
             }
             if (inner->yawRateSigned < 0x96) {
                 f32 d = interpolate((f32)inner->yawRateSigned, 1.0f / inner->yawSmoothRate, timeDelta);
@@ -9094,7 +9141,8 @@ int playerStateMoving(GameObject* obj, PlayerState* state, f32 fv) {
                 if (inner->yawRate < 0) {
                     d = -d;
                 }
-                inner->yaw = (s16)(182.044f * d + (f32)inner->yaw);
+                inner->yaw = gFhHighRate ? (s16)(fhpStep(182.044f * d) + inner->yaw)
+                                         : (s16)(182.044f * d + (f32)inner->yaw);
             } else {
                 u32 fl3 = ByteFlags_GetRaw(&inner->flags3F0);
                 if ((fl3 >> 3 & 1) == 0 && (fl3 >> 2 & 1) == 0 && (fl3 >> 4 & 1) == 0 &&
@@ -9256,7 +9304,7 @@ int playerStateMoving(GameObject* obj, PlayerState* state, f32 fv) {
                             return 2;
                         }
                     } else {
-                        inner->gaitLevel -= 4;
+                        inner->gaitLevel -= 4 * gFhTickStep;
                     }
                 } else if (v >= tb[step + 1]) {
                     int cc = inner->gaitLevel;
@@ -9265,7 +9313,7 @@ int playerStateMoving(GameObject* obj, PlayerState* state, f32 fv) {
                             spd = 0.0f;
                         }
                         if (v < inner->maxSpeed) {
-                            inner->gaitLevel += 4;
+                            inner->gaitLevel += 4 * gFhTickStep;
                         }
                     }
                 }
@@ -9401,7 +9449,8 @@ int playerStateIdle(GameObject* obj, PlayerState* state, f32 fv) {
             inner->idleHoldTimer = inner->idleHoldTimer + timeDelta;
             v = inner->idleHoldTimer;
             inner->idleHoldTimer = (v < 0.0f) ? 0.0f : ((v > 60.0f) ? 60.0f : v);
-            inner->idleWaitTimer = (f32)inner->idleWaitTimer - timeDelta;
+            inner->idleWaitTimer = gFhHighRate ? (f32)(inner->idleWaitTimer - gFhTickStep)
+                                               : (f32)inner->idleWaitTimer - timeDelta;
             {
                 int cd = inner->idleWaitTimer;
                 if (cd < 0) {
@@ -9539,14 +9588,15 @@ int playerStateIdle(GameObject* obj, PlayerState* state, f32 fv) {
         if (inner->targetYawRate < 0) {
             step = -step;
         }
-        inner->targetYaw = (u16)(182.044f * step + (f32)inner->targetYaw);
+        inner->targetYaw = gFhHighRate ? (u16)(fhpStep(182.044f * step) + inner->targetYaw)
+                                       : (u16)(182.044f * step + (f32)inner->targetYaw);
         step = interpolate((f32)inner->yawRateSigned, 1.0f / inner->yawSmoothRate, timeDelta);
         lim = inner->yawRateLimit * timeDelta;
         step = (step < lim) ? step : lim;
         if (inner->yawRate < 0) {
             step = -step;
         }
-        inner->yaw = 182.044f * step + (f32)inner->yaw;
+        inner->yaw = gFhHighRate ? (f32)(fhpStep(182.044f * step) + inner->yaw) : 182.044f * step + (f32)inner->yaw;
     } else {
         f32 vx;
         f32 vz;
@@ -10257,6 +10307,9 @@ int fhPlayerQuickSaveSpot(f32* pos, s16* angle) {
     return 1;
 }
 
+/* The Speed Boost factor that is in the player's current velocity (1 = none). */
+static f32 sFhBoostInVelocity = 1.0f;
+
 static f32 playerFhSpeedBoostMul(PlayerState* p, BaddieState* bs) {
     static const f32 sFhSpeedMul[6] = {1.0f, 1.25f, 1.5f, 2.0f, 2.5f, 3.0f};
     int sp = fhConfigAmValue(FH_CHEAT_SPEED);
@@ -10859,12 +10912,12 @@ void playerSyncTransformToFocusObject(GameObject* p1, PlayerState* p2, GameObjec
         if (vec != NULL) {
             v = vec[1];
             if (v > 0) {
-                vec[1] -= (s16)(200.0f * timeDelta);
+                vec[1] -= gFhHighRate ? (s16)fhIStepPhase(200.0f) : (s16)(200.0f * timeDelta);
                 if (vec[1] < 0) {
                     vec[1] = 0;
                 }
             } else {
-                vec[1] += (s16)(200.0f * timeDelta);
+                vec[1] += gFhHighRate ? (s16)fhIStepPhase(200.0f) : (s16)(200.0f * timeDelta);
                 if (vec[1] > 0) {
                     vec[1] = 0;
                 }
@@ -11547,12 +11600,12 @@ void playerCalcWaterCurrent(f32* outX, f32* outZ, f32 p3, GameObject* player) {
         f32 k;
         sumS = sumS / (f32)any;
         sumC = sumC / (f32)any;
-        k = 0.05f;
+        k = gFhHighRate ? 0.05f * timeDelta : 0.05f;
         inner->avoidVelX = inner->avoidVelX - k * sumS;
         inner->avoidVelZ = inner->avoidVelZ - k * sumC;
         {
             f32 k;
-            k = 0.99f;
+            k = FH_DAMP_SMOOTH(0.99f);
             inner->avoidVelX = inner->avoidVelX * k;
             inner->avoidVelZ = inner->avoidVelZ * k;
         }
@@ -11562,8 +11615,10 @@ void playerCalcWaterCurrent(f32* outX, f32* outZ, f32 p3, GameObject* player) {
             inner->avoidVelX = inner->avoidVelX * s;
             inner->avoidVelZ = inner->avoidVelZ * s;
         }
-        *outX = inner->avoidVelX * timeDelta;
-        *outZ = inner->avoidVelZ * timeDelta;
+        /* The caller uses this as a velocity (the move itself applies timeDelta), so above 60 it must not be scaled
+         * by the frame time as well: that left a quarter of the current at 240. */
+        *outX = gFhHighRate ? inner->avoidVelX : inner->avoidVelX * timeDelta;
+        *outZ = gFhHighRate ? inner->avoidVelZ : inner->avoidVelZ * timeDelta;
     } else {
         *outX = 0.0f;
         *outZ = 0.0f;
@@ -11588,7 +11643,7 @@ void playerUpdateLookAndLean(GameObject* obj, BaddieState* baddie, PlayerState* 
         if (f2 < 0.0f) {
             f2 = 0.0f;
         }
-        d = (int)((f32)d * (1.5f * f2));
+        d = gFhHighRate ? (int)((f32)d * oneOverTimeDelta * (1.5f * f2)) : (int)((f32)d * (1.5f * f2));
         d = (d < -0xccc) ? -0xccc : ((d > 0xccc) ? 0xccc : d);
     }
     d -= (u16)player->headPitch;
@@ -11598,7 +11653,8 @@ void playerUpdateLookAndLean(GameObject* obj, BaddieState* baddie, PlayerState* 
     if (d < -0x8000) {
         d = d + 0xffff;
     }
-    player->headPitch = (f32)(int)player->headPitch + interpolate((f32)d, 0.15f, timeDelta);
+    player->headPitch = gFhHighRate ? (f32)(player->headPitch + fhpStep(interpolate((f32)d, 0.15f, timeDelta)))
+                                    : (f32)(int)player->headPitch + interpolate((f32)d, 0.15f, timeDelta);
     near = playerFindNearestLookTarget(obj);
     if (near != NULL && (player->flags3F0.b80) == 0 && (player->flags3F0.b40) == 0 && (player->flags3F0.b10) == 0 &&
         (player->flags3F0.b20) == 0) {
@@ -11638,7 +11694,8 @@ void playerUpdateLookAndLean(GameObject* obj, BaddieState* baddie, PlayerState* 
         }
         g *= 0.15f;
         g = CLAMP_EXPR(g, -0x16c, 0x16c);
-        player->bodyLeanAngle = (f32)g * timeDelta + player->bodyLeanAngle;
+        player->bodyLeanAngle = gFhHighRate ? (f32)(fhpStep((f32)g * timeDelta) + player->bodyLeanAngle)
+                                            : (f32)g * timeDelta + player->bodyLeanAngle;
         player->bodyLeanHalf = player->bodyLeanAngle / 2;
     }
     {
@@ -11659,7 +11716,11 @@ void playerUpdateCameraTargetLookAngles(GameObject* obj, PlayerState* state, Pla
     f32 pos[3];
     GameObject* sub;
 
-    inner->headPitch *= powfBitEstimate(0.9f, timeDelta);
+    if (gFhHighRate) {
+        inner->headPitch = fhpDecay(inner->headPitch, powfBitEstimate(0.9f, timeDelta));
+    } else {
+        inner->headPitch *= powfBitEstimate(0.9f, timeDelta);
+    }
     sub = inner->cameraTargetObject;
     if (sub != NULL && sub->anim.modelInstance->attachPointCount != 0) {
         ObjPath_GetPointWorldPosition(obj, 5, &x1, &y1, &z1, 0);
@@ -11685,7 +11746,11 @@ void playerUpdateCameraTargetLookAngles(GameObject* obj, PlayerState* state, Pla
                 d = d + 0xffff;
             }
             d *= 0.15f;
-            inner->headYaw += d * timeDelta;
+            if (gFhHighRate) {
+                inner->headYaw += fhpStep(d * timeDelta);
+            } else {
+                inner->headYaw += d * timeDelta;
+            }
 
             d = getAngle(-dx, -dz) & 0xffff;
             d -= (u16)inner->targetYaw;
@@ -11708,9 +11773,15 @@ void playerUpdateCameraTargetLookAngles(GameObject* obj, PlayerState* state, Pla
             }
 
             d *= 0.15f;
-            inner->bodyLeanAngle += d * timeDelta;
+            if (gFhHighRate) {
+                inner->bodyLeanAngle += fhpStep(d * timeDelta);
+            } else {
+                inner->bodyLeanAngle += d * timeDelta;
+            }
             inner->bodyLeanHalf = inner->bodyLeanAngle / 2;
         }
+    } else if (gFhHighRate) {
+        inner->headYaw = fhpDecay(inner->headYaw, powfBitEstimate(0.85f, timeDelta));
     } else {
         inner->headYaw *= powfBitEstimate(0.85f, timeDelta);
     }
@@ -11727,7 +11798,7 @@ void playerUpdateLookAtTarget(GameObject* p1, PlayerState* p2, PlayerState* p3) 
         f32 clamped;
         f32 f5;
 
-        if (--p3->lookAtTimer <= 0) {
+        if ((p3->lookAtTimer -= gFhTickStep) <= 0) {
             p3->lookAtTimer = (s16)randomGetRange(0x78, 0xf0);
             p3->lookAtRandOffset = (s16)randomGetRange(0, 0x28);
         }
@@ -11771,7 +11842,11 @@ void playerUpdateLookAtTarget(GameObject* p1, PlayerState* p2, PlayerState* p3) 
     }
     angle1 *= 0.15f;
     angle1 = (angle1 < -0x16c) ? -0x16c : ((angle1 > 0x16c) ? 0x16c : angle1);
-    p3->bodyLeanAngle += angle1 * timeDelta;
+    if (gFhHighRate) {
+        p3->bodyLeanAngle += fhpStep(angle1 * timeDelta);
+    } else {
+        p3->bodyLeanAngle += angle1 * timeDelta;
+    }
     p3->bodyLeanHalf = (s16)(p3->bodyLeanAngle / 2);
 
     angle2 = p3->targetYaw - (u16)p3->prevTargetYaw;
@@ -11789,7 +11864,7 @@ void playerUpdateLookAtTarget(GameObject* p1, PlayerState* p2, PlayerState* p3) 
         if (f2 < 0.0f) {
             f2 = 0.0f;
         }
-        angle2 = (int)((f32)angle2 * (1.5f * f2));
+        angle2 = gFhHighRate ? (int)((f32)angle2 * oneOverTimeDelta * (1.5f * f2)) : (int)((f32)angle2 * (1.5f * f2));
     }
     angle2 = (angle2 < -0xccc) ? -0xccc : ((angle2 > 0xccc) ? 0xccc : angle2);
     angle2 -= (u16)p3->headPitch;
@@ -11799,8 +11874,9 @@ void playerUpdateLookAtTarget(GameObject* p1, PlayerState* p2, PlayerState* p3) 
     if (angle2 < -0x8000) {
         angle2 = angle2 + 0xFFFF;
     }
-    p3->headPitch = (f32)p3->headPitch + interpolate((f32)angle2, 0.15f, timeDelta);
-    p3->headYaw = (f32)p3->headYaw * powfBitEstimate(0.85f, timeDelta);
+    p3->headPitch = gFhHighRate ? (f32)(p3->headPitch + fhpStep(interpolate((f32)angle2, 0.15f, timeDelta)))
+                                : (f32)p3->headPitch + interpolate((f32)angle2, 0.15f, timeDelta);
+    p3->headYaw = FHP_DECAY(p3->headYaw, powfBitEstimate(0.85f, timeDelta));
 }
 
 int playerCheckCommonTransitions(GameObject* obj, PlayerState* state, PlayerState* inner, f32 fv) {
@@ -11874,7 +11950,7 @@ int playerCheckCommonTransitions(GameObject* obj, PlayerState* state, PlayerStat
             inner->flags3F1.b10 = 0;
         }
     }
-    gPlayerFrameCounter = gPlayerFrameCounter + 1;
+    gPlayerFrameCounter = gPlayerFrameCounter + gFhTickStep;
     if (!inner->flags3F0.b20 && inner->waterDepth > 25.0f && state->baddie.unk1B0 < 120.0f) {
         playerEnterDeepWater(obj, inner, state);
         return 0;
@@ -11884,7 +11960,7 @@ int playerCheckCommonTransitions(GameObject* obj, PlayerState* state, PlayerStat
             if (inner->flags3F1.b01 || state->baddie.unk1B0 < 15.0f) {
                 inner->staffHoldFrames = 0;
             } else {
-                inner->staffHoldFrames += 1;
+                inner->staffHoldFrames += gFhTickStep;
             }
             inner->staffHoldFrames = (inner->staffHoldFrames > 10) ? 10 : inner->staffHoldFrames;
             if (inner->staffHoldFrames > 2) {
@@ -12321,7 +12397,7 @@ int playerUpdateFallingMotion(GameObject* obj, PlayerState* inner, PlayerState* 
             inner->heldObj = 0;
         }
     }
-    inner->fallFrames += 1;
+    inner->fallFrames += gFhTickStep;
     {
         u32 v = inner->fallFrames;
         if (v > 0xa) {
@@ -12372,7 +12448,11 @@ void playerUpdateWaterMotion(GameObject* obj, PlayerState* inner, PlayerState* s
 
     angle = inner->waterSurfaceY;
     angle = angle + mathSinf(3.1415927f * (f32)(u32)(u16)inner->unk89C / 32768.0f);
-    inner->unk89C = 256.0f * timeDelta + (f32)(u32)(u16)inner->unk89C;
+    if (gFhHighRate) {
+        inner->unk89C = (s16)(inner->unk89C + fhIStepPhase(256.0f));
+    } else {
+        inner->unk89C = 256.0f * timeDelta + (f32)(u32)(u16)inner->unk89C;
+    }
     {
         d = angle - obj->anim.localPosY;
         if (d > 25.0f) {
@@ -12497,8 +12577,8 @@ void playerUpdateStaffAttack(GameObject* obj, PlayerState* state, PlayerState* p
     (*gPlayerInterface)->updateAnimRootMotion(obj, (void*)p3, timeDelta, 1);
     ee0 = 1.0f;
     if (obj->anim.currentMoveProgress >= ee0 - 11.0f * p3->baddie.moveSpeed) {
-        p3->baddie.animSpeedA =
-            state->animSpeedRate * ((0.2f + state->moveParamValues[5]) - p3->baddie.animSpeedA) + p3->baddie.animSpeedA;
+        f32 rate = gFhHighRate ? 1.0f - fhPowDt(1.0f - state->animSpeedRate) : state->animSpeedRate;
+        p3->baddie.animSpeedA = rate * ((0.2f + state->moveParamValues[5]) - p3->baddie.animSpeedA) + p3->baddie.animSpeedA;
         p3->baddie.animSpeedC = p3->baddie.animSpeedA;
         state->animSpeedRate = 0.1f * timeDelta + state->animSpeedRate;
         v = state->animSpeedRate;
@@ -12791,7 +12871,7 @@ void staffAnimate(GameObject* obj, void* state, f32 dt) {
                 ((PlayerState*)state)->staffAnimState = 3;
                 changed = 1;
             } else {
-                Object_ObjAnimAdvanceMove(obj, 0.025f, 1.0f, NULL);
+                Object_ObjAnimAdvanceMove(obj, 0.025f, FH_FRAME_SCALE(), NULL);
             }
             break;
         case 1:
@@ -12812,7 +12892,7 @@ void staffAnimate(GameObject* obj, void* state, f32 dt) {
                 ((PlayerState*)state)->staffAnimState = 3;
                 changed = 1;
             } else {
-                Object_ObjAnimAdvanceMove(obj, moveStepScale, 1.0f, NULL);
+                Object_ObjAnimAdvanceMove(obj, moveStepScale, FH_FRAME_SCALE(), NULL);
             }
             break;
         case 0xf:
@@ -13275,7 +13355,7 @@ void playerProcessHitResponse(GameObject* obj, PlayerState* inner, PlayerState* 
                 gPlayerStepSfxTimer = 10;
                 return;
             } else {
-                gPlayerStepSfxTimer = gPlayerStepSfxTimer - 1;
+                gPlayerStepSfxTimer = gPlayerStepSfxTimer - gFhTickStep;
                 return;
             }
         }
@@ -13509,12 +13589,12 @@ void playerDoEyeAnims(GameObject* obj, char* state) {
         }
     }
     if ((((PlayerState*)state)->flags360 & 0x2000000u) == 0) {
-        ((PlayerState*)state)->headPitch = (f32)((PlayerState*)state)->headPitch * powfBitEstimate(0.9f, timeDelta);
-        ((PlayerState*)state)->headYaw = (f32)((PlayerState*)state)->headYaw * powfBitEstimate(0.85f, timeDelta);
+        ((PlayerState*)state)->headPitch = FHP_DECAY(((PlayerState*)state)->headPitch, powfBitEstimate(0.9f, timeDelta));
+        ((PlayerState*)state)->headYaw = FHP_DECAY(((PlayerState*)state)->headYaw, powfBitEstimate(0.85f, timeDelta));
         ((PlayerState*)state)->bodyLeanAngle =
-            (f32)((PlayerState*)state)->bodyLeanAngle * powfBitEstimate(0.85f, timeDelta);
+            FHP_DECAY(((PlayerState*)state)->bodyLeanAngle, powfBitEstimate(0.85f, timeDelta));
         ((PlayerState*)state)->bodyLeanHalf =
-            (f32)((PlayerState*)state)->bodyLeanHalf * powfBitEstimate(0.85f, timeDelta);
+            FHP_DECAY(((PlayerState*)state)->bodyLeanHalf, powfBitEstimate(0.85f, timeDelta));
     }
     if (((PlayerState*)state)->flags3F0.b20) {
         f31v = inner->baddie.animSpeedC / ((PlayerState*)state)->moveParamValues[6];
@@ -13549,7 +13629,7 @@ void playerDoEyeAnims(GameObject* obj, char* state) {
     if (!((PlayerState*)state)->flags3F0.b20) {
         obj->anim.rotZ = ((PlayerState*)state)->headPitch / 4;
     } else {
-        obj->anim.rotZ = (f32)obj->anim.rotZ * powfBitEstimate(0.9f, timeDelta);
+        obj->anim.rotZ = FHP_DECAY(obj->anim.rotZ, powfBitEstimate(0.9f, timeDelta));
     }
     {
         int e;
@@ -13565,11 +13645,11 @@ void playerDoEyeAnims(GameObject* obj, char* state) {
             gPlayerModelChainStyle = 5;
         } else {
             if (playerGetStateValue(obj, 2) == 0 && (((PlayerState*)state)->playerStatus)->health > 4 &&
-                gPlayerModelChainStyle == 1 && randomGetRange(0, 0x12c) == 1) {
+                gPlayerModelChainStyle == 1 && FH_TICK() && randomGetRange(0, 0x12c) == 1) {
                 gPlayerModelChainStyle = 2;
                 doBlink = 1;
             }
-            if (doBlink == 0 && gPlayerModelChainStyle == 2 && randomGetRange(0, 5) == 1) {
+            if (doBlink == 0 && gPlayerModelChainStyle == 2 && FH_TICK() && randomGetRange(0, 5) == 1) {
                 gPlayerModelChainStyle = 1;
             }
         }
@@ -13615,6 +13695,21 @@ void playerUpdateMotionState(GameObject* obj, PlayerState* inner, BaddieState* b
     }
     baddieState->inputMagnitude /= 56.0f;
     inner->inputMagnitude = baddieState->inputMagnitude - baddieState->previousInputMagnitude;
+    if (gFhHighRate) {
+        /* the skid stop looks for a stick drop of over 0.3 within one 60 Hz tick: above 60 the drop is spread over
+         * several drawn frames, so compare with the last tick, once per tick (0 = player, 1 = the EarthWalker) */
+        static f32 sFhTickInput[2];
+        int who = obj != Obj_GetPlayerObject();
+        if ((inner->flags360 & 0x800000) != 0) {
+            sFhTickInput[who] = 0.0f;
+        }
+        if (FH_TICK()) {
+            inner->inputMagnitude = baddieState->inputMagnitude - sFhTickInput[who];
+            sFhTickInput[who] = baddieState->inputMagnitude;
+        } else {
+            inner->inputMagnitude = 0.0f;
+        }
+    }
     if (baddieState->inputMagnitude < 0.05f) {
         baddieState->inputMagnitude = 0.0f;
         inner->inputHeading = inner->lastInputHeading;
@@ -13892,6 +13987,11 @@ void playerUpdateVelocityFromMotion(GameObject* a, PlayerState* b, BaddieState* 
     f32 f30v;
     s8 flags = baddieState->movementFlags;
 
+    /* the EarthWalker moves with this code too: Speed Boost is only for the player on foot */
+    int fhIsPlayer = a == Obj_GetPlayerObject();
+    if (fhIsPlayer) {
+        sFhBoostInVelocity = 1.0f;
+    }
     if ((flags & 2) == 0 && (flags & 1) == 0) {
         f31v = baddieState->animSpeedA;
         f30v = baddieState->animSpeedB;
@@ -13899,10 +13999,11 @@ void playerUpdateVelocityFromMotion(GameObject* a, PlayerState* b, BaddieState* 
             f31v = f31v + b->waterCurrentVelA;
             f30v = f30v + b->waterCurrentVelB;
         }
-        {
+        if (fhIsPlayer) {
             f32 mul = playerFhSpeedBoostMul(b, baddieState);
             f31v *= mul;
             f30v *= mul;
+            sFhBoostInVelocity = mul;
         }
         v.rotX = b->yaw;
         v.rotY = 0;
@@ -13947,9 +14048,11 @@ void playerUpdateSurfaceResponse(GameObject* obj, PlayerState* state, PlayerStat
     TrackGroundHit** nearList;
     f32 pushX;
     f32 pushZ;
+    int touching;
+    u8 touchType;
 
     found = 0;
-    velMag = dt;
+    velMag = gFhHighRate ? 1.0f : dt;
     {
         f32 z = lbl_803E7EE0;
         state->targetAnimSpeed = z;
@@ -13970,9 +14073,30 @@ void playerUpdateSurfaceResponse(GameObject* obj, PlayerState* state, PlayerStat
     clamp = lbl_803E7EA4;
     pushX = lbl_803E7EA4;
     pushZ = lbl_803E7EA4;
-    if ((collision->surfaceFlags & 0x10) != 0) {
+    {
+        /* Above 60 the short fall step of a single drawn frame can miss the floor the player stands on. The surface
+         * then still counts for the rest of that tick and the next one. Always just this frame's result at 60. */
+        static u32 sTouchTick;
+        static u8 sTouchType;
+        static GameObject* sTouchObj;
+        touching = (collision->surfaceFlags & 0x10) != 0;
+        touchType = collision->segmentHits.surfaceTypes[0];
+        if (gFhHighRate) {
+            if (touching) {
+                sTouchTick = gFhTickNo;
+                sTouchType = touchType;
+                sTouchObj = obj;
+            } else if (sTouchObj == obj && gFhTickNo - sTouchTick <= 1 && obj->anim.velocityY <= 0.0f) {
+                touching = 1;
+                touchType = sTouchType;
+            }
+        } else {
+            sTouchObj = NULL;
+        }
+    }
+    if (touching) {
         state->flags3F1.b01 = 1;
-        state->surfaceType = collision->segmentHits.surfaceTypes[0];
+        state->surfaceType = touchType;
         switch (state->surfaceType) {
         case SURFACE_ICE:
             state->targetAnimSpeed = 0.055f;
@@ -13986,7 +14110,7 @@ void playerUpdateSurfaceResponse(GameObject* obj, PlayerState* state, PlayerStat
             state->velSmoothRateBase = 0.05f;
             break;
         case 6:
-            state->hitIntervalTimer -= dt;
+            state->hitIntervalTimer -= gFhHighRate ? (f32)gFhTickStep : dt;
             if (state->hitIntervalTimer <= 0) {
                 state->hitIntervalTimer = 0x3c;
                 ObjHits_RecordObjectHit(obj, NULL, 0x14, 2, 0);
@@ -14000,7 +14124,7 @@ void playerUpdateSurfaceResponse(GameObject* obj, PlayerState* state, PlayerStat
             }
             break;
         case SURFACE_LAVA:
-            state->hitIntervalTimer -= dt;
+            state->hitIntervalTimer -= gFhHighRate ? (f32)gFhTickStep : dt;
             if (state->hitIntervalTimer <= 0) {
                 state->hitIntervalTimer = 0x3c;
                 ObjPath_GetPointWorldPosition(obj, 0xb, &pos[0], &pos[1], &pos[2], 0);
@@ -14012,7 +14136,7 @@ void playerUpdateSurfaceResponse(GameObject* obj, PlayerState* state, PlayerStat
             break;
         case 28:
             if (mainGetBit(0x21) == 0) {
-                state->periodicHitTimer += dt;
+                state->periodicHitTimer += gFhHighRate ? (f32)gFhTickStep : dt;
                 if (0x78 < state->periodicHitTimer) {
                     state->periodicHitTimer -= 0x78;
                     ObjPath_GetPointWorldPosition(obj, 0xb, &pos[0], &pos[1], &pos[2], 0);
@@ -14022,7 +14146,7 @@ void playerUpdateSurfaceResponse(GameObject* obj, PlayerState* state, PlayerStat
             break;
         case 32:
             if (cfg->baddie.animSpeedA > 0.5f) {
-                fv2 = 0.05f + state->sinkOffsetY;
+                fv2 = gFhHighRate ? 0.05f * dt + state->sinkOffsetY : 0.05f + state->sinkOffsetY;
                 state->sinkOffsetY = (fv2 < clamp) ? fv2 : clamp;
             } else {
                 state->sinkOffsetY = -(0.04f * dt - state->sinkOffsetY);
@@ -14037,7 +14161,7 @@ void playerUpdateSurfaceResponse(GameObject* obj, PlayerState* state, PlayerStat
             velMag = -state->sinkOffsetY;
             if (1 < iv) {
                 velMag += nearList[0]->height - nearList[iv - 1]->height;
-                if (velMag > 25.0f) {
+                if (velMag > 25.0f && FH_TICK()) {
                     PlayerState* inner = obj->extra;
                     PlayerStatus* p = inner->playerStatus;
                     iv = p->health;
@@ -14064,7 +14188,7 @@ void playerUpdateSurfaceResponse(GameObject* obj, PlayerState* state, PlayerStat
                 f32 sink = state->sinkOffsetY;
                 zero = lbl_803E7EA4;
                 if (sink < zero) {
-                    fv2 = 0.1f * cfg->baddie.animSpeedA + sink;
+                    fv2 = gFhHighRate ? 0.1f * cfg->baddie.animSpeedA * dt + sink : 0.1f * cfg->baddie.animSpeedA + sink;
                     state->sinkOffsetY = (fv2 < zero) ? fv2 : zero;
                     velMag = -state->sinkOffsetY;
                 }
@@ -14087,11 +14211,15 @@ void playerUpdateSurfaceResponse(GameObject* obj, PlayerState* state, PlayerStat
         state->pushVelX = state->pushVelX * powfBitEstimate(0.9f, timeDelta);
         state->pushVelZ = state->pushVelZ * powfBitEstimate(0.9f, timeDelta);
     }
-    if (state->pushVelX > -0.01f && state->pushVelX < 0.01f) {
-        state->pushVelX = lbl_803E7EA4;
-    }
-    if (state->pushVelZ > -0.01f && state->pushVelZ < 0.01f) {
-        state->pushVelZ = lbl_803E7EA4;
+    {
+        /* Same cut-off scaling as the tunnel crawl: the push builds up in smaller steps above 60. */
+        const f32 pushStop = gFhHighRate ? 0.01f * (FH_LERP_K(0.02f) / 0.02f) : 0.01f;
+        if (state->pushVelX > -pushStop && state->pushVelX < pushStop) {
+            state->pushVelX = lbl_803E7EA4;
+        }
+        if (state->pushVelZ > -pushStop && state->pushVelZ < pushStop) {
+            state->pushVelZ = lbl_803E7EA4;
+        }
     }
 }
 
@@ -14412,7 +14540,7 @@ int player_SeqFn(GameObject* obj, GameObject* obj2, ObjSeqState* seq, int endFla
                 seq->movementState = 2;
             }
             seq->posOffsetScale = -(seq->posOffsetDecay * timeDelta - seq->posOffsetScale);
-            if (seq->posOffsetScale <= 0.0f) {
+            if (FH_BLEND_DONE(seq->posOffsetScale, seq->posOffsetDecay)) {
                 seq->movementState = 0;
             }
             obj->anim.activeMove = -1;
@@ -14531,7 +14659,9 @@ int player_SeqFn(GameObject* obj, GameObject* obj2, ObjSeqState* seq, int endFla
                     seq->posOffsetScale = 1.0f;
                 }
                 prev = seq->posOffsetScale - prev;
-                inner->targetYaw += (s16)(prev * (f32)inner->aimTurnYaw);
+                inner->targetYaw += gFhHighRate ? (s16)((int)(seq->posOffsetScale * (f32)inner->aimTurnYaw) -
+                                                        (int)((seq->posOffsetScale - prev) * (f32)inner->aimTurnYaw))
+                                                : (s16)(prev * (f32)inner->aimTurnYaw);
                 inner->yaw = inner->targetYaw;
                 obj->anim.rotX = inner->yaw;
                 dd = inner->bodyLeanAimBase - (u16)inner->bodyLeanAimDelta;
@@ -14592,7 +14722,7 @@ int player_SeqFn(GameObject* obj, GameObject* obj2, ObjSeqState* seq, int endFla
             dz2 = obj2->anim.localPosZ - seq->posOffsetZ;
             d2 = sqrtf(dx2 * dx2 + dz2 * dz2);
             if (dist <= gPlayerSeqWalkPrevDist) {
-                gPlayerSeqWalkStallFrames += 1;
+                gPlayerSeqWalkStallFrames += gFhTickStep;
             }
             if (dist >= d2 || gPlayerSeqWalkStallFrames > 5) {
                 int dd3 = inner->targetYaw - (u16)obj2->anim.rotX;
@@ -14608,7 +14738,7 @@ int player_SeqFn(GameObject* obj, GameObject* obj2, ObjSeqState* seq, int endFla
                 if (dd3 < -0x4000) {
                     dd3 = -0x4000;
                 }
-                inner->targetYaw -= (dd3 * framesThisStep) >> 3;
+                inner->targetYaw -= gFhHighRate ? fhpApproach(dd3, 0.125f) : (dd3 * framesThisStep) >> 3;
                 inner->yaw = inner->targetYaw;
                 if (gPlayerSeqWalkStallFrames > 6) {
                     dd3 = 0;
@@ -15505,7 +15635,11 @@ void playerDoHitDetection(GameObject* obj) {
                 Obj_SetParent(obj, (GameObject*)h, 1);
             }
         } else if (obj->anim.parent != NULL) {
-            Obj_SetParent(obj, NULL, 1);
+            /* above 60 a frame whose short fall step touched nothing does not mean the player left the platform */
+            extern int fhContactHeld(GameObject* obj, GameObject* source);
+            if (inner->baddie.curvesCollision.segmentHits.hitCount != 0 || !fhContactHeld(obj->anim.parent, obj)) {
+                Obj_SetParent(obj, NULL, 1);
+            }
         }
     }
 
@@ -15546,6 +15680,11 @@ void playerDoHitDetection(GameObject* obj) {
                 {
                     f32 cosYaw = mathCosf((3.1415927f * (f32)inner->yaw) / 32768.0f);
                     inner->baddie.animSpeedA = -obj->anim.velocityZ * cosYaw - obj->anim.velocityX * dt;
+                }
+                if (sFhBoostInVelocity != 1.0f) {
+                    /* Speed Boost is added again from animSpeedA next frame: take it out, or a wall never slows the run */
+                    inner->baddie.animSpeedA /= sFhBoostInVelocity;
+                    spd /= sFhBoostInVelocity;
                 }
                 inner->baddie.animSpeedA *= 1.5f;
                 {
@@ -15588,11 +15727,11 @@ void playerDoHitDetection(GameObject* obj) {
 void playerUpdateWhileTimeStopped(GameObject* obj) {
     PlayerState* inner = obj->extra;
 
-    if (inner->cutsceneTimer <= 0.0f) {
+    if (inner->cutsceneTimer <= 0.0f || gFhTickStep == 0) {
         return;
     }
 
-    inner->cutsceneTimer -= 1.0f;
+    inner->cutsceneTimer -= (f32)gFhTickStep;
     if (inner->cutsceneTimer <= 0.0f) {
         cutsceneEnterExit(0, 0);
         inner->cutsceneEnded = 1;
@@ -15784,8 +15923,8 @@ void playerUpdate(GameObject* obj) {
     }
     PlayerState* inner = obj->extra;
     if (inner->cutsceneTimer >= 6.0f) {
-        if (inner->cutsceneTimer > 0.0f) {
-            inner->cutsceneTimer -= 1.0f;
+        if (inner->cutsceneTimer > 0.0f && gFhTickStep != 0) {
+            inner->cutsceneTimer -= (f32)gFhTickStep;
             if (inner->cutsceneTimer <= 0.0f) {
                 cutsceneEnterExit(0, 0);
                 inner->cutsceneEnded = 1;
@@ -15890,7 +16029,7 @@ void playerUpdate(GameObject* obj) {
         int blocked = gFhMoonJumpBlock > 0;
         int held;
         if (blocked) {
-            gFhMoonJumpBlock--;
+            gFhMoonJumpBlock -= gFhTickStep;
         }
         held = (mj > 0 && mj < 4 && (inner->buttonsHeld & sFhMoonBtn[mj]) != 0) ||
                (mj > 0 && mj <= 4 && (gFhMoonHeld & (mj == 4 ? 3 : 2)) != 0);
@@ -15909,6 +16048,11 @@ void playerUpdate(GameObject* obj) {
         obj->anim.velocityZ = (t < -5.0f) ? -5.0f : ((t > 5.0f) ? 5.0f : t);
     }
     ym = obj->anim.velocityY * dt;
+    if (gFhHighRate && inner->baddie.controlMode == 0x41 && inner->flags3F1.b01 && obj->anim.velocityY > 0.0f) {
+        /* wind vent, feet still on the ground: leave it with one whole tick's step, as at 60. The small step of a
+         * single drawn frame can be put straight back on the floor. */
+        ym = FH_TICK() ? obj->anim.velocityY : 0.0f;
+    }
     if (ym > 10.0f) {
         ym = 10.0f;
     }
@@ -15952,9 +16096,9 @@ void playerUpdate(GameObject* obj) {
         }
     }
     if ((inner->baddie.sphereMapFadeFlags & 0x40) != 0) {
-        v = (int)-(4.0f * timeDelta - (f32)(u32)obj->sphereMapIntensity);
+        v = (int)-(4.0f * FH_TICK_TIME_DELTA() - (f32)(u32)obj->sphereMapIntensity);
     } else {
-        v = (int)(4.0f * timeDelta + (f32)(u32)obj->sphereMapIntensity);
+        v = (int)(4.0f * FH_TICK_TIME_DELTA() + (f32)(u32)obj->sphereMapIntensity);
     }
     if (v < (u8)skyGetSlotBlendAlpha(2)) {
         v = (u8)skyGetSlotBlendAlpha(2);

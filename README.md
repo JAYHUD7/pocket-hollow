@@ -1,13 +1,28 @@
-# Pocket-Hollow v2.0.9 — Open Source Files
+# Pocket-Hollow v2.1.0 — Open Source Files
 
-Contains the Android launcher sources (`android/`) and all 89 modified native C/C++/header port files (`native/`), plus the native `CMakeLists.txt`.
+Contains the Android launcher sources (`android/`) and all 364 modified native C/C++/header port files (`native/`), plus the native `CMakeLists.txt`.
 
 All in-game options live in the PDA menu: press `L3 + R3` together (or the gear button), then use `L` / `R` to switch tabs. Move with the D-Pad or stick, press `A` to change a setting and `B` to go back. Settings are saved automatically and most apply instantly.
 
-## About 120 FPS
-A 120 FPS build was developed and tested, but it isn't really playable on phones yet: keeping it from overheating took underclocking the device and an active cooling fan, and it still ran hot. Since most phones are passively cooled and can't be underclocked, 120 FPS has been shelved and that work went into the 60 FPS build instead.
+## About 90 and 120 FPS
+90 and 120 FPS are now options in the GRAPHICS tab (60 is the default). They need more power and make the device hotter, and slower devices may not hold them. The earlier 120 FPS build was shelved for those reasons; this version makes it a choice.
 
-## What's New in v2.0.9
+## What's New in v2.1.0
+
+**Not run on an Android device yet.** The shared game code was played from start to finish at 240 FPS on PC.
+
+- **Frame-rate independent game code.** The logic clock is 60 ticks a second. `native/frame_timing.h` explains the rules and has the macros (`FH_TICK`, `FH_FRAME_SCALE`, `FH_ISTEP`, `FH_DAMP`, ...). At 60 each one reduces to the original expression. `native/pi_videoinit.c` works out the step for each frame, and hits are handed over once per tick in `native/object.c`. This is why so many object files are new here.
+- **Frame Rate setting** (`FoxhollowActivity.java`, `applyFrameRate`): picks the display mode and calls JNI `nativeSetFrameRate` in `native/main.c`, applied on the game thread. Starting at 90 or 120 also allows the prime CPU cores.
+- **AUDIO tab** (`buildAudioRows`, JNI `nativeSetVolumes`, `fhAudioSetUserVolumes` in `native/ai_shim.c`).
+- **Heat Waves** (config slot 40) and **Arwing Field of View** (slot 41).
+- **Arwing** (`native/ARWArwing.c`, `arwarwing_letThrough`): if a solid object holds it for 25 ticks with no headway, it passes through.
+- **Scene fades** (`native/2.c`, `native/22.c`): the scene shared by the warp pads fades in 20 ticks instead of 95.
+- **Tricky not returning** (`native/Hcurves.c`): `getPatchGroup` left its index unset for points outside a patch's height, so the wrong floor could match.
+- **Save data overrun** (`native/23.c`, `saveGame_unsaveObjectPos`): it wrote far past the end of the save data.
+- **Missing inventory icons** (`native/texture.c`, `fhLoadMissingMenuIcon`): read from an area that has them.
+- **Arwing boarding music** (`native/audio_stream.c`, `AudioStream_StopCurrentVoice`): closing a menu no longer stops a cutscene's stream.
+
+## v2.0.9
 
 - **Screen filters for normal play, 20 of them, any two mixed.** They live in `fh_filter()` in the present shader (`native/gpu.cpp`); ids are saved in settings, so new ones are only added at the end. Each slot is `id * 32 + strength / 5` and both travel in `uniforms.pad.y` (10 bits each). The strength mixes the filtered colour over the plain one; CRT mixes over its curved picture and Pixel uses it for block size.
 - **One pass when possible, two when needed.** Colour looks work on the colour they are handed, so they stack in the same pass. Filters that read neighbouring pixels (Remaster, Glow, Toon, Sketch, CRT, Pixel, VHS, Clarity) must read Filter 1's finished picture when they are Filter 2: `fh_filter_prepass()` (`native/gpu.cpp`, called from `native/aurora.cpp` before the swapchain pass) draws the frame with Filter 1 into a screen-sized texture, and `resample_present_into()` then draws that through Filter 2 with a second uniform buffer. No filter, one filter, or a colour look as Filter 2 costs no extra pass.

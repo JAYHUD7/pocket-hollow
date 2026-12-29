@@ -218,7 +218,7 @@ void SB_CloudRunner_UpdateRideTilt(GameObject* obj, SBCloudRunnerRideState* stat
 
     {
         f32 t = (f32)(state->stickX << 3) / 3.0f;
-        state->cloudYawDrift = (s16)(-(t * timeDelta - state->cloudYawDrift));
+        state->cloudYawDrift = (s16)(-(t * FH_TICK_TIME_DELTA() - state->cloudYawDrift));
     }
     state->cloudYawDrift =
         (s16)(state->cloudYawDrift - ((state->cloudYawDrift * framesThisStep) >> SB_CLOUDRUNNER_ANGLE_DAMP_SHIFT));
@@ -233,7 +233,7 @@ void SB_CloudRunner_UpdateRideTilt(GameObject* obj, SBCloudRunnerRideState* stat
         pitchDelta = (pitchDelta + 0x10000) - 1;
     }
 
-    obj->anim.rotY = (s16)(0.05f * ((f32)pitchDelta * timeDelta) + (f32)obj->anim.rotY);
+    obj->anim.rotY = (s16)(FH_ISTEP_FRAC(0.05f * ((f32)pitchDelta * timeDelta)) + (f32)obj->anim.rotY);
 
     rollDelta = targetRoll - (u16)state->rotZAccum;
     if (rollDelta > 0x8000)
@@ -245,7 +245,7 @@ void SB_CloudRunner_UpdateRideTilt(GameObject* obj, SBCloudRunnerRideState* stat
         rollDelta = (rollDelta + 0x10000) - 1;
     }
 
-    state->rotZAccum = (s16)(0.05f * ((f32)rollDelta * timeDelta) + (f32)state->rotZAccum);
+    state->rotZAccum = (s16)(FH_ISTEP_FRAC(0.05f * ((f32)rollDelta * timeDelta)) + (f32)state->rotZAccum);
 
     pitch = obj->anim.rotY;
     if (pitch < -SB_CLOUDRUNNER_MAX_PITCH)
@@ -414,7 +414,7 @@ void SB_CloudRunner_UpdateSteer(GameObject* obj, SBCloudRunnerState* state)
 
     {
         f32 t = (f32)(state->stickX << 3) / 3.0f;
-        state->rotXAccum = -(t * timeDelta - (f32)state->rotXAccum);
+        state->rotXAccum = -(FH_ISTEPF(t) - (f32)state->rotXAccum);
     }
     state->rotXAccum -= (state->rotXAccum * framesThisStep) >> 5;
 
@@ -427,7 +427,7 @@ void SB_CloudRunner_UpdateSteer(GameObject* obj, SBCloudRunnerState* state)
     {
         angleDelta = (angleDelta + 0x10000) - 1;
     }
-    obj->anim.rotY = 0.05f * ((f32)angleDelta * timeDelta) + (f32) * ((s16*)obj + 1);
+    obj->anim.rotY = FH_ISTEP_FRAC(0.05f * ((f32)angleDelta * timeDelta)) + (f32) * ((s16*)obj + 1);
 
     angleDelta = pitchTarget - (u16)state->rotZ;
     if (angleDelta > 0x8000)
@@ -438,7 +438,7 @@ void SB_CloudRunner_UpdateSteer(GameObject* obj, SBCloudRunnerState* state)
     {
         angleDelta = (angleDelta + 0x10000) - 1;
     }
-    state->rotZ = 0.05f * ((f32)angleDelta * timeDelta) + (f32)state->rotZ;
+    state->rotZ = FH_ISTEP_FRAC(0.05f * ((f32)angleDelta * timeDelta)) + (f32)state->rotZ;
 
     clampedRot = obj->anim.rotY;
     clampedRot = (clampedRot < -8000) ? -8000 : ((clampedRot > 8000) ? 8000 : clampedRot);
@@ -810,7 +810,7 @@ __attribute__((noinline)) void SB_CloudRunner_update(GameObject* obj)
     tiltDamping = 0.1f;
     state->tiltZ -= timeDelta * (state->tiltZ * tiltDamping);
     state->tiltY -= timeDelta * (state->tiltY * tiltDamping);
-    obj->anim.rotY -= (s16)(10.0f * state->tiltY);
+    obj->anim.rotY -= FH_ISTEP((s16)(10.0f * state->tiltY));
     obj->anim.localPosY = 10.0f * state->tiltY + state->spawnPosY;
     obj->anim.localPosZ = 10.0f * state->tiltZ + state->spawnPosZ;
     state->rideFrames += framesThisStep;

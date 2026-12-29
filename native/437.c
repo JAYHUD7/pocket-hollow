@@ -254,7 +254,7 @@ static int Lightfoot_UpdateCompletionInteraction(GameObject* obj, BaddieState* s
                 (*gPlayerInterface)->setState(obj, state, LIGHTFOOT_STATE_RANDOM_TURN);
             }
             if (control->completionCountdown != 0) {
-                control->completionCountdown -= 1;
+                control->completionCountdown -= 1; /* counts finished moves, not ticks */
                 if (control->completionCountdown == 0) {
                     mainSetBits(ObjAnim_ReadPlacementS16(&obj->anim, &placement->completionGameBit), 1);
                     mainSetBits(ObjAnim_ReadPlacementS16(&obj->anim, &placement->activeGameBit), 0);
@@ -374,7 +374,7 @@ static int Lightfoot_UpdateWanderSteering(GameObject* obj, BaddieState* state, f
     }
     if (state->moveJustStartedA != 0 || state->moveDone != 0) {
         if (control->completionCountdown != 0) {
-            control->completionCountdown -= 1;
+            control->completionCountdown -= 1; /* counts finished moves, not ticks */
         } else {
             u8 clearDirections = (*gBaddieControlInterface)->getClearDirectionMask(obj, state, 50.0f);
             if ((clearDirections & 1) == 0) {
@@ -393,7 +393,7 @@ static int Lightfoot_UpdateWanderSteering(GameObject* obj, BaddieState* state, f
         ObjAnim_SetCurrentMove(obj, 0x14, 0.0f, 0);
     }
     if (control->completionCountdown == 0) {
-        obj->anim.rotX += (s16)((f32)(s32)(control->targetYawDelta - 0x7fff) * timeDelta / 4.0f);
+        obj->anim.rotX += (s16)FH_ISTEP_FRAC((f32)(s32)(control->targetYawDelta - 0x7fff) * timeDelta / 4.0f);
     }
     (*gPlayerInterface)->updateAnimRootMotion(obj, state, deltaTime, 1);
     return 0;
@@ -464,7 +464,7 @@ static int Lightfoot_UpdateButtonTimingChallenge(GameObject* obj, BaddieState* s
     if (obj->userData2 == LIGHTFOOT_INTERACTION_ACTIVE) {
         control->meterPhaseTwoFramesAgo = control->previousMeterPhase;
         control->previousMeterPhase = control->meterPhase;
-        control->meterPhase += (u16)((fhConfigAmValue(FH_CHEAT_EASY_FLAME) != 0 ? 800.0f : 1200.0f) * timeDelta);
+        control->meterPhase += (u16)(FH_ISTEPF((fhConfigAmValue(FH_CHEAT_EASY_FLAME) != 0 ? 800.0f : 1200.0f)));
     }
     if (control->moveIndex < 4) {
         s16 meterPosition = (s16)(90.0f * mathSinf(3.1415927f * control->meterPhase / 32768.0f));

@@ -63,7 +63,7 @@ typedef struct LoadedTextureEntry
     u32 size;
 } LoadedTextureEntry;
 
-#define LOADED_TEXTURE_CAPACITY 0x2BC
+#define LOADED_TEXTURE_CAPACITY 0x578 /* 0x2BC on the console */
 
 STATIC_ASSERT(sizeof(LoadedTextureEntry) == 0x10);
 
@@ -374,7 +374,7 @@ void textureUpdateAnimationFrame(const Texture* texture, u32* node, s32* cnt)
     {
         if (b == 0)
         {
-            roll = randomGetRange(0, 0x3e8);
+            roll = FH_TICK() ? randomGetRange(0, 0x3e8) : 0;
             if (roll > 0x3d9)
             {
                 node[0] &= ~0x80000LL;
@@ -596,6 +596,113 @@ static inline void loadTextureBank(int bank, int fileId)
     gRcpTexBankCount[bank] = n - 1;
 }
 
+/* Inventory icons live in the per-area texture files, but many areas' files leave them out. Loaded there, an icon comes
+ * out as the 8x8 coloured placeholder and stays cached that way. When the current area lacks one, read it from
+ * darkicemines2, the one area whose file has every icon. Returns NULL to fall back to the normal load. */
+static Texture* fhLoadMissingMenuIcon(int texId)
+{
+    static const s16 kIcons[] = {373, 374,  384,  385,  386,  419,  581,  936, 982,
+                                 1037, 1051, 1052, 1145, 1175, 1322, 1323, 1384};
+    DVDFileInfo file;
+    Texture header;
+    Texture* tex = NULL;
+    u8* raw;
+    u32 word;
+    u32 offset;
+    u32 base;
+    u32 packed;
+    int size;
+    int slot;
+    int i;
+
+    for (i = 0; i < ARRAY_COUNT(kIcons) && kIcons[i] != texId; i++)
+    {
+    }
+    if (i == ARRAY_COUNT(kIcons))
+    {
+        return NULL;
+    }
+    slot = gRcpTexIdRemap[texId];
+    if (slot == 0 || (slot & 0x8000))
+    {
+        return NULL;
+    }
+    loadTextureBank(0, MLDF_FILEID_TEX0_TAB_A);
+    if (slot < gRcpTexBankCount[0] && ((u32)gRcpTexBankTable[0][slot] & 0xC0000000) != 0)
+    {
+        return NULL; /* the area has it */
+    }
+
+    raw = mmAlloc(0x4000, gRcpTexAllocTag, 0);
+    if (raw == NULL)
+    {
+        return NULL;
+    }
+    word = 0;
+    if (DVDOpen("darkicemines2/TEX0.tab", &file))
+    {
+        base = (u32)(slot * 4) & ~0x1fu;
+        if (base + 0x20 <= file.length && DVDReadPrio(&file, raw, 0x20, (s32)base, 2) == 0x20)
+        {
+            word = fhReadBE32(raw + (slot * 4 - base));
+        }
+        DVDClose(&file);
+    }
+    if ((word >> 24) == 0x81 && DVDOpen("darkicemines2/TEX0.bin", &file))
+    {
+        offset = (word & 0xffffff) * 2;
+        if (offset + 0x20 <= file.length && DVDReadPrio(&file, raw, 0x20, (s32)offset, 2) == 0x20 &&
+            memcmp(raw, "ZLB", 3) == 0)
+        {
+            size = (int)fhReadBE32(raw + 8);
+            packed = fhReadBE32(raw + 12);
+            base = (packed + 0x10 + 0x1f) & ~0x1fu;
+            if (size > GC_TEXTURE_HEADER_SIZE && base <= 0x4000 && offset + base <= file.length &&
+                DVDReadPrio(&file, raw, (s32)base, (s32)offset, 2) == (s32)base)
+            {
+                mmSetTextureAllocationState(1);
+                tex = mmAlloc(size + (sizeof(Texture) - GC_TEXTURE_HEADER_SIZE), gRcpTexAllocTag, 0);
+                mmSetTextureAllocationState(0);
+                if (tex != NULL)
+                {
+                    int outSize = size;
+                    u8* gc = (u8*)tex + (sizeof(Texture) - GC_TEXTURE_HEADER_SIZE);
+                    zlbDecompress(raw + 0x10, (int)packed, gc, &outSize);
+                    textureUnpackGCHeader(&header, gc);
+                    *tex = header;
+                    tex->nextAnimationFrame = NULL;
+                    tex->animationFrameCount = 1 << 8;
+                    tex->loadedSize = size;
+                }
+            }
+        }
+        DVDClose(&file);
+    }
+    mm_free(raw);
+    if (tex == NULL)
+    {
+        return NULL;
+    }
+    for (i = 0; i < gLoadedTextureCount && gLoadedTextures[i].key != -1; i++)
+    {
+    }
+    if (i == gLoadedTextureCount)
+    {
+        if (gLoadedTextureCount >= LOADED_TEXTURE_CAPACITY)
+        {
+            mm_free(tex);
+            return NULL;
+        }
+        gLoadedTextureCount += 1;
+    }
+    gLoadedTextures[i].key = texId;
+    gLoadedTextures[i].texture = (u8*)tex;
+    gLoadedTextures[i].flag = 0;
+    gLoadedTextures[i].size = getHeapItemSize(tex);
+    textureInitGXTexObj(tex);
+    return tex;
+}
+
 void* textureLoad(int texId, u8 flagIn)
 {
     int file;
@@ -652,6 +759,10 @@ void* textureLoad(int texId, u8 flagIn)
             }
             return buf;
         }
+    }
+    if (flagIn == 0 && (buf = fhLoadMissingMenuIcon(texId)) != NULL)
+    {
+        return buf;
     }
     if (getLoadedFileFlags(0) != 0)
     {

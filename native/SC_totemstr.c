@@ -158,7 +158,7 @@ static int sc_totemstrength_finishRound(GameObject* obj, ScTotemStrengthState* s
 static int sc_totemstrength_animEventCallback(GameObject* obj, int unused, ObjSeqState* animUpdate) {
     ScTotemStrengthState* state = obj->extra;
     GameObject* player = Obj_GetPlayerObject();
-    f32 trackDelta;
+    static f32 trackDelta; /* keeps the last tick's value on frames without a tick */
 
     (void)unused;
 
@@ -221,6 +221,13 @@ static int sc_totemstrength_animEventCallback(GameObject* obj, int unused, ObjSe
     animUpdate->movementState = 0;
     Sfx_KeepAliveLoopedObjectSound(obj, SFXTRIG_blockscrape_lp);
 
+    /* the loop below runs on tick frames only: keep a press seen on an in-between frame until then */
+    static u32 fhPressed;
+    if (gFhHighRate) {
+        extern u8 gFhForceAutoMashA;
+        gFhForceAutoMashA = 1;
+        fhPressed |= getButtonsJustPressedIfNotBusy(0);
+    }
     for (int frame = 0; frame < framesThisStep; frame++) {
         f32 normalizedOffset;
         f32 distanceFromCenter;
@@ -236,10 +243,11 @@ static int sc_totemstrength_animEventCallback(GameObject* obj, int unused, ObjSe
             distanceFromCenter = -distanceFromCenter;
         }
         push = (1.7f * normalizedOffset + 0.2f) * distanceFromCenter + 1.0f;
-        { extern u8 gFhForceAutoMashA; gFhForceAutoMashA = 1; }
-        if ((getButtonsJustPressedIfNotBusy(0) & PAD_BUTTON_A) != 0 && isGameTimerDisabled() == 0) {
+        { extern u8 gFhForceAutoMashA; gFhForceAutoMashA = !gFhHighRate; }
+        if (((gFhHighRate ? fhPressed : getButtonsJustPressedIfNotBusy(0)) & PAD_BUTTON_A) != 0 && isGameTimerDisabled() == 0) {
             state->trackVelocity -= 2.7f;
         }
+        fhPressed = 0;
         if (state->trackVelocity < -40.0f) {
             state->trackVelocity = -40.0f;
         }
@@ -262,12 +270,12 @@ static int sc_totemstrength_animEventCallback(GameObject* obj, int unused, ObjSe
             state->trackVelocity += 0.19f * push;
         }
         if (ObjAnim_AdvanceCurrentMove(player, (f32)(state->previousTrackOffset - state->trackOffset) / 9500.0f,
-                                       timeDelta, 0) != 0 &&
+                                       (gFhHighRate ? 1.0f : timeDelta), 0) != 0 &&
             player->anim.currentMoveProgress < 0.0f) {
             player->anim.currentMoveProgress += 1.0f;
         }
         if (ObjAnim_AdvanceCurrentMove(
-                state->opponent, (f32)(state->trackOffset - state->previousTrackOffset) / 9500.0f, timeDelta, 0) != 0 &&
+                state->opponent, (f32)(state->trackOffset - state->previousTrackOffset) / 9500.0f, (gFhHighRate ? 1.0f : timeDelta), 0) != 0 &&
             state->opponent->anim.currentMoveProgress < 0.0f) {
             state->opponent->anim.currentMoveProgress += 1.0f;
         }
@@ -330,7 +338,7 @@ static void sc_totemstrength_update(GameObject* obj) {
             (*gObjectTriggerInterface)->endSequence(state->sequenceIndex);
             ObjSeq_takeXrotChanged(state->sequenceIndex);
         }
-        if (sTotemStrengthDeactivateTimer-- == 0) {
+        if (FH_TICK() && sTotemStrengthDeactivateTimer-- == 0) {
             u8 flags;
 
             state->flags &= (u8)~SC_TOTEM_STRENGTH_FLAG_ACTIVE;

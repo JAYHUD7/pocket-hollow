@@ -33,7 +33,37 @@ static SDL_AudioDeviceID sAudioDevice;
 static u32 sStreamSampleRate = AI_SAMPLERATE_48KHZ;
 static SDL_AudioStream* sOutputStream;
 static SDL_AudioStream* sStreamOutput;
-static SDL_AudioDeviceID aiEnsureDevice(void) { if (sAudioDevice != 0) return sAudioDevice; SDL_SetHint("SDL_AUDIO_DRIVER", "aaudio"); SDL_SetHint("SDL_AUDIO_DEVICE_SAMPLE_FRAMES", "512"); if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) { fprintf(stderr, "[foxhollow] SDL audio init failed: %s\n", SDL_GetError()); return 0; } SDL_AudioSpec devSpec; SDL_zero(devSpec); devSpec.format = SDL_AUDIO_S16; devSpec.channels = 2; devSpec.freq = 48000; sAudioDevice = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &devSpec); if (sAudioDevice != 0) SDL_ResumeAudioDevice(sAudioDevice); return sAudioDevice; }
+static SDL_AudioDeviceID aiEnsureDevice(void) { if (sAudioDevice != 0) return sAudioDevice; 
+#ifdef __ANDROID__
+SDL_SetHint("SDL_AUDIO_DRIVER", "aaudio"); SDL_SetHint("SDL_AUDIO_DEVICE_SAMPLE_FRAMES", "512");
+#endif
+ if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) { fprintf(stderr, "[foxhollow] SDL audio init failed: %s\n", SDL_GetError()); return 0; } SDL_AudioSpec devSpec; SDL_zero(devSpec); devSpec.format = SDL_AUDIO_S16; devSpec.channels = 2; devSpec.freq = 48000; sAudioDevice = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &devSpec); if (sAudioDevice != 0) SDL_ResumeAudioDevice(sAudioDevice); return sAudioDevice; }
+static float sUserMasterGain = 1.0f;
+static float sUserVoiceGain = 1.0f;
+#if defined(FOXHOLLOW_DEBUG_SHORTCUTS)
+#define AI_MUTE_GAIN (sMuted != 0 ? 0.0f : 1.0f)
+#else
+#define AI_MUTE_GAIN 1.0f
+#endif
+static void aiApplyGains(void) {
+  if (sOutputStream != NULL) SDL_SetAudioStreamGain(sOutputStream, AI_MUTE_GAIN * sUserMasterGain);
+  if (sStreamOutput != NULL) SDL_SetAudioStreamGain(sStreamOutput, AI_MUTE_GAIN * sUserMasterGain * sUserVoiceGain);
+}
+
+extern void fhSynthSetUserGains(float music, float fx);
+int gFhSfxUserPct[FH_SFX_USER_COUNT] = {100, 100, 100, 100, 100};
+int gFhSfxUserGen = 0;
+/* Volumes from the AUDIO tab, in percent. Master and voices are plain sample gains, so they are squared to sound
+ * even; the synth's own volume table already does that for music and effects. */
+void fhAudioSetUserVolumes(int master, int music, int voices, int effects, const int* sfxPct) {
+  int i;
+  sUserMasterGain = (master / 100.0f) * (master / 100.0f);
+  sUserVoiceGain = (voices / 100.0f) * (voices / 100.0f);
+  fhSynthSetUserGains(music / 100.0f, effects / 100.0f);
+  for (i = 0; i < FH_SFX_USER_COUNT; i++) gFhSfxUserPct[i] = sfxPct[i];
+  gFhSfxUserGen++;
+  aiApplyGains();
+}
 static u8* sStreamData;
 static u32 sStreamDataLength;
 static u32 sStreamDataOffset;
@@ -44,15 +74,8 @@ static s32 sStreamHistRight2;
 
 #if defined(FOXHOLLOW_DEBUG_SHORTCUTS)
 static void aiSetMuted(u32 muted) {
-  float gain = muted != 0 ? 0.0f : 1.0f;
-
   sMuted = muted;
-  if (sOutputStream != NULL) {
-    SDL_SetAudioStreamGain(sOutputStream, gain);
-  }
-  if (sStreamOutput != NULL) {
-    SDL_SetAudioStreamGain(sStreamOutput, gain);
-  }
+  aiApplyGains();
   fprintf(stderr, "[foxhollow] audio %s\n", muted != 0 ? "muted" : "unmuted");
 }
 
@@ -69,9 +92,9 @@ static void aiUpdateMuteToggle(void) {
 }
 #endif
 
-static void aiOpenOutput(void) { SDL_AudioSpec inSpec, devSpec; SDL_AudioDeviceID dev; if (sOutputStream != NULL) return; dev = aiEnsureDevice(); if (dev == 0) return; SDL_zero(inSpec); inSpec.format = SDL_AUDIO_S16; inSpec.channels = 2; inSpec.freq = AI_DMA_SAMPLE_RATE; SDL_zero(devSpec); devSpec.format = SDL_AUDIO_S16; devSpec.channels = 2; devSpec.freq = 48000; sOutputStream = SDL_CreateAudioStream(&inSpec, &devSpec); if (sOutputStream != NULL) SDL_BindAudioStream(dev, sOutputStream); }
+static void aiOpenOutput(void) { SDL_AudioSpec inSpec, devSpec; SDL_AudioDeviceID dev; if (sOutputStream != NULL) return; dev = aiEnsureDevice(); if (dev == 0) return; SDL_zero(inSpec); inSpec.format = SDL_AUDIO_S16; inSpec.channels = 2; inSpec.freq = AI_DMA_SAMPLE_RATE; SDL_zero(devSpec); devSpec.format = SDL_AUDIO_S16; devSpec.channels = 2; devSpec.freq = 48000; sOutputStream = SDL_CreateAudioStream(&inSpec, &devSpec); if (sOutputStream != NULL) SDL_BindAudioStream(dev, sOutputStream); aiApplyGains(); }
 
-static void aiOpenStreamOutput(void) { SDL_AudioSpec inSpec, devSpec; SDL_AudioDeviceID dev; if (sStreamOutput != NULL) return; dev = aiEnsureDevice(); if (dev == 0) return; SDL_zero(inSpec); inSpec.format = SDL_AUDIO_S16; inSpec.channels = 2; inSpec.freq = (sStreamSampleRate == AI_SAMPLERATE_32KHZ) ? AI_DMA_SAMPLE_RATE : AI_STREAM_SAMPLE_RATE; SDL_zero(devSpec); devSpec.format = SDL_AUDIO_S16; devSpec.channels = 2; devSpec.freq = 48000; sStreamOutput = SDL_CreateAudioStream(&inSpec, &devSpec); if (sStreamOutput != NULL) SDL_BindAudioStream(dev, sStreamOutput); }
+static void aiOpenStreamOutput(void) { SDL_AudioSpec inSpec, devSpec; SDL_AudioDeviceID dev; if (sStreamOutput != NULL) return; dev = aiEnsureDevice(); if (dev == 0) return; SDL_zero(inSpec); inSpec.format = SDL_AUDIO_S16; inSpec.channels = 2; inSpec.freq = (sStreamSampleRate == AI_SAMPLERATE_32KHZ) ? AI_DMA_SAMPLE_RATE : AI_STREAM_SAMPLE_RATE; SDL_zero(devSpec); devSpec.format = SDL_AUDIO_S16; devSpec.channels = 2; devSpec.freq = 48000; sStreamOutput = SDL_CreateAudioStream(&inSpec, &devSpec); if (sStreamOutput != NULL) SDL_BindAudioStream(dev, sStreamOutput); aiApplyGains(); }
 
 static s16 aiDecodeStreamSample(s32 bits, s32 predictorScale, s32* hist1, s32* hist2) {
   s32 hist;

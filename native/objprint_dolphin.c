@@ -830,7 +830,7 @@ void objRenderAttachment(GameObject* obj, int* p2) {
         }
     }
     GXSetCurrentMtx(0);
-    if (randomGetRange(0, 5) == 0) {
+    if (FH_TICK() && randomGetRange(0, 5) == 0) {
         int m = randomGetRange(0, *(s16*)(data + 0xe) - 1) * 3;
         f32 fs = obj->anim.rootMotionScale;
         blk.x = fs * (f32)(verts[m] >> 8) + obj->anim.localPosX;
@@ -2132,6 +2132,31 @@ static void objRenderShadowModel(GameObject* obj, GameObject* obj2, u8* m, int p
 }
 extern u8 gObjGxTexMtxIdTable[12];
 
+/* The fur passes grow the model's joints in place, one layer on top of the other. Keep the real joints from before the
+ * first layer and put them back after the last one, so the growth can't pile up when fur is drawn twice in a frame or
+ * reach anything drawn or measured later. */
+static ObjModelJointMatrix sFhFurJoints[256];
+static ObjModel* sFhFurModel;
+static u8* sFhFurBuffer;
+static int sFhFurJointCount;
+
+static void fhFurSaveJoints(ObjModel* model) {
+    if (gObjFuzzLayerIndex != 0) {
+        return;
+    }
+    sFhFurModel = model;
+    sFhFurBuffer = model->jointMatrices[model->bufferFlags & 1];
+    sFhFurJointCount = model->file->jointCount;
+    memcpy(sFhFurJoints, sFhFurBuffer, sFhFurJointCount * sizeof(ObjModelJointMatrix));
+}
+
+static void fhFurRestoreJoints(ObjModel* model) {
+    if (sFhFurModel == model && sFhFurBuffer == model->jointMatrices[model->bufferFlags & 1]) {
+        memcpy(sFhFurBuffer, sFhFurJoints, sFhFurJointCount * sizeof(ObjModelJointMatrix));
+    }
+    sFhFurModel = NULL;
+}
+
 void modelDoRenderInstrs(GameObject* obj, GameObject* obj2, u8* m, u8 passMask) {
     int joff;
     f32 fm[16];
@@ -2273,6 +2298,7 @@ void modelDoRenderInstrs(GameObject* obj, GameObject* obj2, u8* m, u8 passMask) 
     if (fuzzShadowPass || fuzzPass || (passMaskCopy & 8)) {
         int j;
         f32 one;
+        fhFurSaveJoints((ObjModel*)am);
         j = 0;
         joff = 0;
         one = 1.0f;
@@ -2572,6 +2598,7 @@ void objRenderFuzzShells(GameObject* obj) {
         modelDoRenderInstrs(obj, obj->ownerObj ? obj->ownerObj : obj, (u8*)((ObjModel*)model)->file, 8);
         curObjMtx = savedMtx;
     }
+    fhFurRestoreJoints((ObjModel*)model);
     curObjMtx = 0;
     ObjModel_SetRenderCallback((u8*)model, NULL);
     gObjFuzzPhase += timeDelta;
@@ -2591,6 +2618,7 @@ void objRenderFuzzShadowShells(GameObject* obj) {
         modelDoRenderInstrs(obj, obj->ownerObj ? obj->ownerObj : obj, (u8*)((ObjModel*)model)->file, 2);
         curObjMtx = savedMtx;
     }
+    fhFurRestoreJoints((ObjModel*)model);
     curObjMtx = 0;
     gObjFuzzPhase += timeDelta;
     if (gObjFuzzPhase > 7.0f) {
@@ -2661,6 +2689,7 @@ void objRenderFuzz(GameObject* obj) {
             modelDoRenderInstrs(obj, obj->ownerObj ? obj->ownerObj : obj, (u8*)((ObjModel*)model)->file, 4);
             curObjMtx = savedMtx;
         }
+        fhFurRestoreJoints((ObjModel*)model);
         curObjMtx = 0;
         ObjModel_SetRenderCallback((u8*)model, NULL);
     }
@@ -3269,13 +3298,14 @@ void objRenderModel(GameObject* obj) {
     }
     {
         int alpha;
-        alpha = obj->anim.modelState->shadowAlpha + obj->anim.modelState->shadowAlphaStep;
+        int step = FH_ISTEP(obj->anim.modelState->shadowAlphaStep);
+        alpha = obj->anim.modelState->shadowAlpha + step;
         if (alpha > 0xff) {
             obj->anim.modelState->shadowAlpha = 0xff;
         } else if (alpha < 0) {
             obj->anim.modelState->shadowAlpha = 0;
         } else {
-            obj->anim.modelState->shadowAlpha += obj->anim.modelState->shadowAlphaStep;
+            obj->anim.modelState->shadowAlpha += step;
         }
     }
     gObjShadowColor[3] = obj->anim.modelState->shadowAlpha;

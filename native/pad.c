@@ -3,6 +3,13 @@ extern unsigned int getCurUiDll(void);
 #include <stdatomic.h>
 #ifndef __ANDROID__
 static _Atomic uint32_t gFhPhysCustom = 0, gFhPhysMask = 0;
+/* PC test hook (FOXHOLLOW_PC_TEST): replaces the pad buttons with this GC mask while en != 0. */
+void fhPcSetPhysPad(unsigned int mask, int en) { atomic_store(&gFhPhysMask, mask); atomic_store(&gFhPhysCustom, en ? 1u : 0u); }
+/* PC test hook: isolate = ignore the real controller completely (a second copy of the game must not follow the
+ * player's pad); stick = injected main stick, -127..127. */
+static _Atomic int gFhPhysIsolate = 0, gFhPhysStickX = 0, gFhPhysStickY = 0;
+void fhPcSetPhysIsolate(int on) { atomic_store(&gFhPhysIsolate, on); }
+void fhPcSetPhysStick(int x, int y) { atomic_store(&gFhPhysStickX, x); atomic_store(&gFhPhysStickY, y); }
 #endif
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,6 +44,8 @@ static inline void fhTouchMerge(PADStatus* d){uint64_t t=atomic_load_explicit(&g
 static FILE* gFhInputRecordFile;
 static FILE* gFhInputReplayFile;
 static u32 gFhInputTraceFrame;
+static u32 sFhLogicTick;
+extern u8 gFhTickStep;
 static int gFhInputTraceInitialized;
 static int gFhInputReplayEnded;
 
@@ -118,6 +127,7 @@ static int fhInputTraceReplay(PADStatus* statuses) {
     }
     if (fread(statuses, sizeof(PADStatus), 4, gFhInputReplayFile) == 4) {
         gFhInputTraceFrame++;
+        sFhLogicTick += gFhTickStep;
         return 1;
     }
     memset(statuses, 0, sizeof(PADStatus) * 4);
@@ -133,7 +143,7 @@ static int fhInputTraceReplay(PADStatus* statuses) {
 }
 
 static void fhInputTraceRecord(const PADStatus* statuses) {
-    if (gFhInputRecordFile == NULL) { gFhInputTraceFrame++; return; }
+    if (gFhInputRecordFile == NULL) { gFhInputTraceFrame++; sFhLogicTick += gFhTickStep; return; }
     if (fwrite(statuses, sizeof(PADStatus), 4, gFhInputRecordFile) != 4) {
         fprintf(stderr, "[FH] INPUT recording stopped after %u frames\n", gFhInputTraceFrame);
         fclose(gFhInputRecordFile);
@@ -141,6 +151,7 @@ static void fhInputTraceRecord(const PADStatus* statuses) {
         return;
     }
     gFhInputTraceFrame++;
+    sFhLogicTick += gFhTickStep;
 }
 
 u8 gPadMenuStickRepeatDelay = 5;
@@ -236,10 +247,15 @@ void padGetAnalogInput(int port, s8* x, s8* y) {
  * menu is open, the real C-stick goes to the menu (and the free cam stops turning). */
 extern u8 cMenuOpen;
 extern short gCMenuOpenAnim;
-#ifdef __ANDROID__
+#if 1
 #include <time.h>
+#include "fh_jni_shim.h"
 static _Atomic long long gFhCMenuReqMs = 0;
+#ifdef _WIN32
+static long long fhNowMs(void) { struct timespec ts; timespec_get(&ts, TIME_UTC); return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000; }
+#else
 static long long fhNowMs(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000; }
+#endif
 JNIEXPORT void JNICALL Java_dev_foxhollow_android_FoxhollowActivity_nativeCMenuButton(JNIEnv* e, jclass c) { (void)e; (void)c; atomic_store(&gFhCMenuReqMs, fhNowMs()); }
 int fhCMenuReqActive(void) { long long t = atomic_load(&gFhCMenuReqMs); return t != 0 && fhNowMs() - t < 400; }
 void fhCMenuReqClear(void) { atomic_store(&gFhCMenuReqMs, 0); }
@@ -445,6 +461,18 @@ void padUpdate(void) {
         return;
     }
     fhInputTraceReplay(readPad);
+#ifndef __ANDROID__
+    if (atomic_load_explicit(&gFhPhysIsolate, memory_order_relaxed)) {
+        readPad->err = 0;
+        readPad->button = 0;
+        readPad->stickX = (s8)atomic_load_explicit(&gFhPhysStickX, memory_order_relaxed);
+        readPad->stickY = (s8)atomic_load_explicit(&gFhPhysStickY, memory_order_relaxed);
+        readPad->substickX = 0;
+        readPad->substickY = 0;
+        readPad->triggerLeft = 0;
+        readPad->triggerRight = 0;
+    }
+#endif
     if (atomic_load_explicit(&gFhPhysCustom, memory_order_relaxed)) { uint32_t pm = atomic_load_explicit(&gFhPhysMask, memory_order_relaxed); readPad->err = 0; readPad->button = (u16)(pm & 0xFFFFu); if (pm & 0x0040) readPad->triggerLeft = 255; if (pm & 0x0020) readPad->triggerRight = 255; }
 #ifdef __ANDROID__
     fhTouchMerge(readPad);
@@ -550,48 +578,30 @@ void padUpdate(void) {
             sy = currentStatus->stickY;
             *analogX = 0;
             *analogY = 0;
-            if (sx < -35 && *prevStickX >= -35) {
-                *analogX = -1;
+            if (*repeatX == 0) {
+                if (sx < -35) {
+                    *analogX = -1;
+                    *repeatX = 1;
+                } else if (sx > 35) {
+                    *analogX = 1;
+                    *repeatX = 1;
+                }
+            } else if (sx > -20 && sx < 20) {
                 *repeatX = 0;
             }
-            if (sx > 35 && *prevStickX <= 35) {
-                *analogX = 1;
-                *repeatX = 0;
-            }
-            if (sy < -35 && *prevStickY >= -35) {
-                *analogY = -1;
-                *repeatY = 0;
-            }
-            if (sy > 35 && *prevStickY <= 35) {
-                *analogY = 1;
-                *repeatY = 0;
-            }
-            *prevStickY = sy;
-            sy = *prevStickY;
-            if (sy < -35) {
-                (*repeatY)++;
-            } else if (sy > 35) {
-                (*repeatY)++;
-            } else {
-                *repeatY = 0;
-            }
-            if (*repeatY > gPadMenuStickRepeatDelay) {
-                *prevStickY = 0;
+            if (*repeatY == 0) {
+                if (sy < -35) {
+                    *analogY = -1;
+                    *repeatY = 1;
+                } else if (sy > 35) {
+                    *analogY = 1;
+                    *repeatY = 1;
+                }
+            } else if (sy > -20 && sy < 20) {
                 *repeatY = 0;
             }
             *prevStickX = sx;
-            sx = *prevStickX;
-            if (sx < -35) {
-                (*repeatX)++;
-            } else if (sx > 35) {
-                (*repeatX)++;
-            } else {
-                *repeatX = 0;
-            }
-            if (*repeatX > gPadMenuStickRepeatDelay) {
-                *prevStickX = 0;
-                *repeatX = 0;
-            }
+            *prevStickY = sy;
             gPadButtonMask[i] = -1;
         }
 

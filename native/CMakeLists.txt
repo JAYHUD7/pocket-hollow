@@ -85,7 +85,9 @@ if (FOXHOLLOW_GAME_SOURCES)
     target_compile_options(game PRIVATE
             ${FOXHOLLOW_C_DIALECT_FLAGS} ${FOXHOLLOW_NO_WARN_FLAGS} ${FOXHOLLOW_FORCE_INCLUDE_FLAGS}
             ${FOXHOLLOW_PATCHABLE_ENTRY_FLAGS})
+    if (ANDROID)
     target_compile_options(game PRIVATE -O3 -march=armv8.2-a+dotprod+fp16 -ffp-contract=fast -fno-math-errno -funroll-loops)
+    endif ()
 endif ()
 
 if (ANDROID)
@@ -109,6 +111,12 @@ if (TARGET game)
 endif ()
 
 set_target_properties(foxhollow PROPERTIES ENABLE_EXPORTS ON)
+if (WIN32)
+    # No console window behind the game; main() stays the entry point.
+    target_link_options(foxhollow PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup /MAP:${CMAKE_BINARY_DIR}/foxhollow.map)
+    target_sources(foxhollow PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/port/src/pc/res/foxhollow.rc)
+    set_target_properties(foxhollow PROPERTIES OUTPUT_NAME "Pocket-Hollow")
+endif ()
 
 if (APPLE)
     add_custom_command(TARGET foxhollow POST_BUILD
@@ -128,6 +136,15 @@ list(APPEND FOXHOLLOW_SHIM_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/port/src/foxhollo
 list(APPEND FOXHOLLOW_SHIM_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/port/src/foxhollow_controls.cpp)
 list(APPEND FOXHOLLOW_SHIM_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/port/src/foxhollow_splash.cpp)
 list(APPEND FOXHOLLOW_SHIM_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/port/src/net/session.cpp)
+if (NOT ANDROID)
+    list(APPEND FOXHOLLOW_SHIM_SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/port/src/pc/fhpc_core.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/port/src/pc/fhpc_ui.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/port/src/pc/fhpc_menu.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/port/src/pc/fhpc_spikes.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/port/src/pc/fhpc_zlb.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/port/src/pc/fhpc_launcher.cpp)
+endif ()
 if (WIN32)
     list(APPEND FOXHOLLOW_SHIM_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/port/src/net/websocket_winhttp.cpp)
 elseif (APPLE)
@@ -161,7 +178,9 @@ if (FOXHOLLOW_DEBUG_SHORTCUTS)
     list(APPEND FOXHOLLOW_SHIM_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/port/src/foxhollow_gallery_ui.cpp)
 endif ()
 add_library(port_shims STATIC ${FOXHOLLOW_SHIM_SOURCES})
+if (ANDROID)
 target_compile_options(port_shims PRIVATE -O3 -march=armv8.2-a+dotprod+fp16 -ffp-contract=fast -fno-math-errno -funroll-loops)
+endif ()
 if (NOT FOXHOLLOW_VERSION)
     find_package(Git QUIET)
     if (GIT_FOUND)
@@ -189,6 +208,9 @@ target_compile_options(port_shims PRIVATE
         $<$<COMPILE_LANGUAGE:C>:${FOXHOLLOW_C_DIALECT_FLAGS}>
         $<$<COMPILE_LANGUAGE:CXX>:${FOXHOLLOW_CXX_DIALECT_FLAGS}>)
 target_link_libraries(port_shims PRIVATE aurora::core borealis::crash nlohmann_json::nlohmann_json musyx)
+if (NOT ANDROID)
+    target_link_libraries(port_shims PRIVATE ZLIB::ZLIB)
+endif ()
 if (WIN32)
     target_link_libraries(port_shims PRIVATE winhttp)
 elseif (APPLE)

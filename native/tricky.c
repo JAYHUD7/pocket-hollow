@@ -249,7 +249,7 @@ void Tricky_updateBlendChannelWeight(GameObject* obj, TrickyState* state) {
                     state->blendVelocity = 0.0f;
                     state->blendWeight = target;
                 } else {
-                    state->blendVelocity *= 0.7f;
+                    state->blendVelocity *= FH_DAMP(0.7f);
                 }
             }
         } else if (target < state->blendWeight) {
@@ -263,7 +263,7 @@ void Tricky_updateBlendChannelWeight(GameObject* obj, TrickyState* state) {
                     state->blendVelocity = 0.0f;
                     state->blendWeight = target;
                 } else {
-                    state->blendVelocity *= 0.7f;
+                    state->blendVelocity *= FH_DAMP(0.7f);
                 }
             }
         }
@@ -615,7 +615,7 @@ void trickyUpdateCollisionAndPathState(u8* obj) {
     state->stateFlags &= ~0x80000LL;
 
     if (state->groundSnapCounter != 0) {
-        state->groundSnapCounter -= 1;
+        state->groundSnapCounter -= gFhTickStep;
         doGroundSnap = 1;
     } else if ((state->stateFlags & 0x2000) != 0) {
         doGroundSnap = 1;
@@ -803,11 +803,11 @@ int trickyTurnTowardYaw(GameObject* obj, s16 targetYaw) {
     }
 
     if (delta > 0x200) {
-        step = (s32)(512.0f * timeDelta);
+        step = (s32)FH_ISTEPF(512.0f);
         obj->anim.rotX = currentYaw - step;
         state->stateFlags |= 0x10000000LL;
     } else if (delta < -0x200) {
-        step = (s32)(512.0f * timeDelta);
+        step = (s32)FH_ISTEPF(512.0f);
         obj->anim.rotX = currentYaw + step;
         state->stateFlags |= 0x10000000LL;
     } else {
@@ -937,7 +937,9 @@ int moveTricky(GameObject* obj, f32* targetPos) {
         }
     }
 
-    if (moveSpeed >= 0.05f) {
+    /* Above 60 one frame of acceleration from rest is only 0.05 * timeDelta, so the scaled limit is used while the
+     * speed is rising; a falling speed (slowing for a sharp turn, stopping) keeps the per-tick limit of 0.05. */
+    if (moveSpeed >= ((gFhHighRate && moveSpeed > state->prevSpeed) ? 0.05f * timeDelta : 0.05f)) {
         skeetla_faceMoveVector(obj);
         if (tricky_isInWater(state) != 0) {
             trickyRequestMove(obj, 7, 0.0001f, 0x2000000);
@@ -1410,10 +1412,10 @@ void skeetla_spawnLinkedSparks(GameObject* obj) {
         args.sourceId = 0;
     }
 
-    if ((int)randomGetRange(0, SKEETLA_PARTICLE_RANDOM_RATE) == 0) {
+    if (FH_TICK() && (int)randomGetRange(0, SKEETLA_PARTICLE_RANDOM_RATE) == 0) {
         (*gPartfxInterface)->spawnObject(obj, SKEETLA_PARTICLE_SPARK_A, &args, SKEETLA_PARTICLE_SPAWN_FLAGS, -1, NULL);
     }
-    if ((int)randomGetRange(0, SKEETLA_PARTICLE_RANDOM_RATE) == 0) {
+    if (FH_TICK() && (int)randomGetRange(0, SKEETLA_PARTICLE_RANDOM_RATE) == 0) {
         (*gPartfxInterface)->spawnObject(obj, SKEETLA_PARTICLE_SPARK_B, &args, SKEETLA_PARTICLE_SPAWN_FLAGS, -1, NULL);
     }
 
@@ -1422,10 +1424,10 @@ void skeetla_spawnLinkedSparks(GameObject* obj) {
     args.z = state->sparkPos1Z;
     args.objectId = obj->anim.rotX;
 
-    if ((int)randomGetRange(0, SKEETLA_PARTICLE_RANDOM_RATE) == 0) {
+    if (FH_TICK() && (int)randomGetRange(0, SKEETLA_PARTICLE_RANDOM_RATE) == 0) {
         (*gPartfxInterface)->spawnObject(obj, SKEETLA_PARTICLE_SPARK_A, &args, SKEETLA_PARTICLE_SPAWN_FLAGS, -1, NULL);
     }
-    if ((int)randomGetRange(0, SKEETLA_PARTICLE_RANDOM_RATE) == 0) {
+    if (FH_TICK() && (int)randomGetRange(0, SKEETLA_PARTICLE_RANDOM_RATE) == 0) {
         (*gPartfxInterface)->spawnObject(obj, SKEETLA_PARTICLE_SPARK_B, &args, SKEETLA_PARTICLE_SPAWN_FLAGS, -1, NULL);
     }
 }
@@ -2731,7 +2733,7 @@ int trickyShouldGoToWarpPoint(GameObject* tricky, TrickyState* state) {
     TrickyState* st = state;
 
     if (TrickyState_GetWarpCooldown(st) != 0) {
-        TrickyState_SetWarpCooldown(st, TrickyState_GetWarpCooldown(st) - 1);
+        TrickyState_SetWarpCooldown(st, TrickyState_GetWarpCooldown(st) - gFhTickStep);
         result = 1;
     }
 
@@ -2841,7 +2843,7 @@ void trickyGrowl(GameObject* obj, TrickyState* trickyState) {
         } else {
             f32* target = ((TrickyState*)obj->extra)->targetPosPtr;
             trickyTurnTowardYaw(obj, getAngle(-(target[0] - obj->anim.worldPosX), -(target[2] - obj->anim.worldPosZ)));
-            if (randomGetRange(0, 10) == 0) {
+            if (FH_TICK() && randomGetRange(0, 10) == 0) {
                 barkState = obj->extra;
                 if (barkState->statusFlags.b40 == 0u) {
                     s16 move = obj->anim.currentMove;
@@ -3408,7 +3410,7 @@ void trickyUpdateCirclingTargetPosition(void* objPtr, void* state) {
     }
     if (absDelta < 0x2000) {
         ((TrickyState*)state)->scratch704.i =
-            ((TrickyState*)state)->scratch704.i + (((TrickyState*)state)->scratch700.i << 11);
+            ((TrickyState*)state)->scratch704.i + FH_ISTEP(((TrickyState*)state)->scratch700.i << 11);
     }
 
     ((TrickyState*)state)->scratch708.f = ((TrickyState*)state)->followObj->anim.worldPosX -
@@ -4149,7 +4151,7 @@ void trickyGuard(GameObject* obj, TrickyState* trickyState) {
         break;
     case TRICKY_GUARD_GROWL:
         trickyDebugPrint(sTrickyGuardDebugTextBlock + 0x70);
-        if (randomGetRange(0, 10) == 0) {
+        if (FH_TICK() && randomGetRange(0, 10) == 0) {
             randomSoundState = obj->extra;
             if (!randomSoundState->statusFlags.b40) {
                 s16 move = obj->anim.currentMove;
@@ -4356,7 +4358,7 @@ void trickyFlame(GameObject* obj, TrickyState* trickyState) {
                     }
                 } else {
                     TrickyActionCallback callback = trickyState->actionCallback;
-                    if (callback != NULL && callback(trickyState->followObj, 1) == 0) {
+                    if (callback != NULL && callback(trickyState->followObj, gFhTickStep) == 0) {
                     } else if (obj->anim.currentMoveProgress > 0.8f) {
                         TRICKY_MARK_HELPERS_FINISHED(trickyState);
                         for (i = 0; i < TRICKY_GUARD_HELPER_COUNT; i++) {
@@ -4432,7 +4434,7 @@ void trickyFlame(GameObject* obj, TrickyState* trickyState) {
                     }
                 } else {
                     TrickyActionCallback callback = trickyState->actionCallback;
-                    if (callback != NULL && callback(trickyState->followObj, 1) == 0) {
+                    if (callback != NULL && callback(trickyState->followObj, gFhTickStep) == 0) {
                     } else if (obj->anim.currentMoveProgress > 0.8f) {
                         TRICKY_MARK_HELPERS_FINISHED(trickyState);
                         for (i2 = 0; i2 < TRICKY_GUARD_HELPER_COUNT; i2++) {
@@ -5029,6 +5031,7 @@ typedef struct TrickyFnRow {
     int (*fn)(u8*, u8*);
 } TrickyFnRow;
 
+static u8* fhTrickyRescuePoint(GameObject* obj, TrickyState* state);
 void tricky_stateFollowPlayer(GameObject* obj, TrickyState* state) {
     GameObject* found;
     TrickyState* other;
@@ -5113,6 +5116,9 @@ void tricky_stateFollowPlayer(GameObject* obj, TrickyState* state) {
             return;
         }
         found = (GameObject*)Tricky_findNearestGroup4BObject(obj, state);
+    }
+    if (found == NULL) {
+        found = (GameObject*)fhTrickyRescuePoint(obj, state);
     }
     if (found != NULL) {
         state->groundSnapCounter = 2;
@@ -5334,7 +5340,9 @@ int tricky_substateDigForFood(GameObject* obj, TrickyState* state) {
         spawnBuf.posY = (obj)->anim.worldPosY;
         spawnBuf.posZ = (obj)->anim.worldPosZ;
         spawnBuf.scale = 0.7f;
-        (*gPartfxInterface)->spawnObject((void*)obj, 2022, &spawnBuf, 0x200001, -1, NULL);
+        if (FH_TICK()) {
+            (*gPartfxInterface)->spawnObject((void*)obj, 2022, &spawnBuf, 0x200001, -1, NULL);
+        }
         break;
     }
     case 47:
@@ -6101,13 +6109,27 @@ void tricky_handlePlayerContact(GameObject* obj, TrickyState* state) {
     TrickyState* sfxState;
     f32 fv;
     int inWater;
+    int contact;
+    static u32 sFhContactHitFrame;
 
     state->cooldownB.f -= timeDelta;
     if (state->cooldownB.f < 0.0f) {
         state->cooldownB.f = 0.0f;
     }
-    if (ObjHits_GetPriorityHit(obj, hit, 0, 0) != 0 && hit[0]->ownerObj != NULL &&
-        ((GameObject*)hit[0]->ownerObj)->anim.classId == 1) {
+    /* A hit is reported for one drawn frame only: read it on every frame and keep it for the tick frame, which
+     * applies the per-tick reaction once. At 60 every frame is a tick and this is the original test. */
+    contact = ObjHits_GetPriorityHit(obj, hit, 0, 0) != 0 && hit[0]->ownerObj != NULL &&
+              ((GameObject*)hit[0]->ownerObj)->anim.classId == 1;
+    if (gFhHighRate) {
+        if (contact) {
+            sFhContactHitFrame = gFhFrameNo;
+        }
+        contact = FH_TICK() && sFhContactHitFrame != 0 && (u32)(gFhFrameNo - sFhContactHitFrame) < 16;
+        if (FH_TICK()) {
+            sFhContactHitFrame = 0;
+        }
+    }
+    if (contact) {
         fv = state->cooldownB.f;
         if (fv <= 0.0f) {
             state->cooldownB.f += 180.0f;
@@ -6201,6 +6223,115 @@ typedef enum TrickySequenceEvent {
 
 int lbl_803DDA4C;
 GameObject* gTrickyHelperObject;
+
+/*
+ * Rescue for a stranded Tricky. The original brings Tricky to an off-screen TrickyWarp point only when the player is
+ * 600 units away sideways, so a Tricky left one floor below (player took a lift alone) counts as near, gives up and
+ * falls asleep there. When Tricky follows the player and has found no route for three seconds, look for an off-screen
+ * warp point near the player whose area has an open route to the player's area. The route's game bits are respected,
+ * and nothing happens while Tricky has something to do nearby (commandCount) or is close by on the same floor.
+ */
+#define FH_RESCUE_OBJ_ID     0x31C /* TrickyWarp */
+#define FH_RESCUE_MAX_GROUPS 24
+static u8* fhTrickyRescuePoint(GameObject* obj, TrickyState* state) {
+    static int sStuckTicks;
+    static int sFailed[FH_RESCUE_MAX_GROUPS]; /* areas already found to have no route, this round */
+    static int sFailedCount;
+    static int sFailedFor;
+    RomCurveDef* routes[TRICKY_ROUTE_CANDIDATE_COUNT + 1];
+    u8 routeFlags[TRICKY_ROUTE_CANDIDATE_COUNT];
+    GameObject* player = state->playerObj;
+    GameObject** objs;
+    GameObject* best = NULL;
+    f32 bestD = 1440000.0f; /* 1200 units */
+    int bestGroup = 0;
+    int playerGroup, start, count, i, j;
+    f32 dy;
+
+    if (player == NULL || state->stateIndex != 1 || state->movementState != TRICKY_MOVE_CURVE_SETUP ||
+        obj->anim.parent != NULL || player->anim.parent != NULL ||
+        ((obj->objectFlags | player->objectFlags) & OBJECT_OBJFLAG_PARENT_SLACK) != 0 ||
+        mainGetBit(GAMEBIT_TrickyWarpEnabled) == 0) {
+        sStuckTicks = 0;
+        sFailedCount = 0;
+        return NULL;
+    }
+    if (!FH_TICK()) {
+        return NULL;
+    }
+    if (sStuckTicks < 180) {
+        sStuckTicks += gFhTickStep;
+        return NULL;
+    }
+    /* busy flag 0x10: only sleeping (4) and digging (9) may be interrupted */
+    if (((state->stateFlags & 0x10) != 0 && state->substate != 4 && state->substate != 9) || state->commandCount != 0 ||
+        state->targetPosPtr != &player->anim.worldPosX) {
+        return NULL;
+    }
+    if (ViewFrustum_IsSphereVisible(&obj->anim.localPosX, 19.0f) != 0) {
+        dy = player->anim.worldPosY - obj->anim.worldPosY;
+        if (dy < 120.0f && dy > -120.0f) {
+            return NULL;
+        }
+    } else {
+        dy = player->anim.worldPosY - obj->anim.worldPosY;
+        if (dy < 120.0f && dy > -120.0f &&
+            getXZDistanceSquared(&player->anim.worldPosX, &obj->anim.worldPosX) < 90000.0f) {
+            return NULL;
+        }
+    }
+    playerGroup = Objfsa_GetWalkGroupIndexAtPoint(&player->anim.worldPosX, 0);
+    if (playerGroup == 0) {
+        return NULL;
+    }
+    if (playerGroup != sFailedFor) {
+        sFailedFor = playerGroup;
+        sFailedCount = 0;
+    }
+    objs = ObjList_GetObjects(&start, &count);
+    for (i = 0; i < count; i++) {
+        GameObject* o = objs[i];
+        f32 d;
+        int group;
+        if (o == NULL || o->anim.romDefNo != FH_RESCUE_OBJ_ID) {
+            continue;
+        }
+        dy = o->anim.worldPosY - player->anim.worldPosY;
+        d = getXZDistanceSquared(&player->anim.worldPosX, &o->anim.worldPosX);
+        if (dy > 120.0f || dy < -120.0f || d >= bestD || ViewFrustum_IsSphereVisible(&o->anim.localPosX, 19.0f) != 0) {
+            continue;
+        }
+        group = Objfsa_GetWalkGroupIndexAtPoint(&o->anim.worldPosX, 0);
+        for (j = 0; j < sFailedCount && sFailed[j] != group; j++) {
+        }
+        if (group == 0 || j < sFailedCount) {
+            continue;
+        }
+        best = o;
+        bestD = d;
+        bestGroup = group;
+    }
+    if (best == NULL) {
+        sStuckTicks = 120; /* every area tried: start over in a second */
+        sFailedCount = 0;
+        return NULL;
+    }
+    if (bestGroup != playerGroup) { /* one area per tick */
+        trickyRankLinkedRouteCandidates(obj, routeFlags, (s16)bestGroup, routes);
+        if (trickyFindReachableRouteIndex(state, routes, routeFlags, playerGroup) == -1) {
+            if (sFailedCount < FH_RESCUE_MAX_GROUPS) {
+                sFailed[sFailedCount++] = bestGroup;
+            } else {
+                sStuckTicks = 0;
+                sFailedCount = 0;
+            }
+            return NULL;
+        }
+    }
+    sStuckTicks = 0;
+    sFailedCount = 0;
+    return (u8*)best;
+}
 
 u8* Tricky_findNearestGroup4BObject(GameObject* obj, TrickyState* state) {
     GameObject** objs;
@@ -6877,7 +7008,7 @@ void Tricky_render(GameObject* obj, int p2, int p3, int p4, int p5, char doRende
         Tricky_emitQueuedPathParticles((u8*)obj, (u8*)state);
         ObjPath_GetPointWorldPositionArray(obj, 4, 4, (float*)state->footPoints);
         state->particleTimer = state->particleTimer - timeDelta;
-        if (state->particleTimer > 0.0f) {
+        if (FH_TICK() && state->particleTimer > 0.0f) {
             objDoParticleFx(obj, 0.4f, 6, 1.0f, 0);
         }
     }
@@ -6900,7 +7031,7 @@ void Tricky_hitDetect(GameObject* obj) {
     y = obj->anim.localPosY;
     dy = (y - obj->anim.previousLocalPosY >= 0.0f) ? y - obj->anim.previousLocalPosY
                                                    : -(y - obj->anim.previousLocalPosY);
-    if (1.0f == dy) {
+    if (gFhHighRate ? (dy * oneOverTimeDelta > 0.999f && dy * oneOverTimeDelta < 1.001f) : 1.0f == dy) {
         if (y == obj->anim.worldPosY) {
             state->statusFlags.b20 = 1;
             state->heightTrackObjId = -1;
@@ -6932,11 +7063,14 @@ void Tricky_hitDetect(GameObject* obj) {
             if (state->heightTrackObjId == (u32)(*objects)->anim.placement->ident) {
                 th = state->trackedHeight;
                 z = 0.0f;
-                if ((th != z) && (th == height)) {
+                /* "platform stopped" compares heights one tick apart: on in-between frames above 60 a slow one looks still */
+                if (FH_TICK() && (th != z) && (th == height)) {
                     state->statusFlags.b20 = 0;
                 } else {
                     obj->anim.localPosY = height;
-                    state->trackedHeight = height;
+                    if (FH_TICK()) {
+                        state->trackedHeight = height;
+                    }
                 }
                 break;
             }
@@ -7512,7 +7646,7 @@ void Tricky_update(GameObject* obj) {
     trickyState->prevSpeed = trickyState->speed;
     i = trickyState->commandCount - 1;
     for (; i >= 0; i--) {
-        trickyState->commands[i].ttl -= 1;
+        trickyState->commands[i].ttl -= gFhTickStep;
         if (trickyState->commands[i].ttl == 0) {
             memmove(&trickyState->commands[i], &trickyState->commands[i + 1],
                     (trickyState->commandCount - i - 1) * sizeof(TrickyCommand));

@@ -42,6 +42,8 @@ GameObject* sbGetPropeller(void) {
     return gSbPropellerObject;
 }
 
+int fhShotRepeat(GameObject* target, GameObject* shot);
+
 int SB_Propeller_getExtraSize(void) {
     return sizeof(SBPropellerState);
 }
@@ -127,7 +129,8 @@ void SB_Propeller_update(GameObject* obj) {
         if (galleonPhase == 1 && ObjHits_GetPriorityHit(obj, &hitObjectAddress, 0, 0) != 0 && obj->userData1 == 0 &&
             hitObjectAddress != NULL && hitObjectAddress != Obj_GetPlayerObject() &&
             hitObjectAddress->anim.romDefNo != SB_PROPELLER_SEQ_ID &&
-            hitObjectAddress->anim.romDefNo != SB_OTHER_SEQ_ID && (obj->userData1 = 0x14, obj->anim.parent != NULL) &&
+            hitObjectAddress->anim.romDefNo != SB_OTHER_SEQ_ID && !fhShotRepeat(obj, hitObjectAddress) &&
+            (obj->userData1 = 0x14, obj->anim.parent != NULL) &&
             (galleonStage == 2 || galleonStage == 5) && obj->anim.romDefNo == SB_PROPELLER_SEQ_ID) {
             Obj_SetModelColorFadeRecursive(obj, 0xf, 200, 0, 0, 1);
             Sfx_PlayFromObject(obj, SB_PROPELLER_SFX_HIT);

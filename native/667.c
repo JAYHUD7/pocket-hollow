@@ -208,6 +208,8 @@ void arwingandrossstuff_hitDetect(GameObject* obj)
     }
 }
 
+int fhHitPending(GameObject* obj);
+
 void arwingandrossstuff_update(GameObject* obj)
 {
     GameObject* object = obj;
@@ -251,7 +253,7 @@ void arwingandrossstuff_update(GameObject* obj)
         {
             return;
         }
-        if (((ObjHitsPriorityState*)object->anim.hitReactState)->contactFlags != 0)
+        if (((ObjHitsPriorityState*)object->anim.hitReactState)->contactFlags != 0 && !fhHitPending(object))
         {
             if (object->anim.romDefNo != ARW_SEQID_INVINCIBLE)
             {

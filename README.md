@@ -1,13 +1,21 @@
-# Pocket-Hollow v2.1.0 — Open Source Files
+# Pocket-Hollow v2.1.1 — Open Source Files
 
-Contains the Android launcher sources (`android/`) and all 364 modified native C/C++/header port files (`native/`), plus the native `CMakeLists.txt`.
+Contains the Android launcher sources (`android/`) and all 367 modified native C/C++/header port files (`native/`), plus the native `CMakeLists.txt`.
 
 All in-game options live in the PDA menu: press `L3 + R3` together (or the gear button), then use `L` / `R` to switch tabs. Move with the D-Pad or stick, press `A` to change a setting and `B` to go back. Settings are saved automatically and most apply instantly.
 
 ## About 90 and 120 FPS
 90 and 120 FPS are now options in the GRAPHICS tab (60 is the default). They need more power and make the device hotter, and slower devices may not hold them. The earlier 120 FPS build was shelved for those reasons; this version makes it a choice.
 
-## What's New in v2.1.0
+## What's New in v2.1.1
+
+**Confirmed on PC, not run on an Android device yet.** Only 90 and 120 FPS are affected; 60 is unchanged.
+
+- **Shots counting more than once** (`native/object.c`): above 60 FPS a shot heard of its own hit a tick late, so it was recorded again before it switched itself off. `fhHitDropRepeat` drops the second report.
+- **Dead shots that kept hitting** (`native/SB_CloudBal.c`, `native/667.c`): touching scenery could end a shot before its hit was handled, leaving it active inside the target. `fhHitPending` makes it wait.
+- **One shot, one hit** (`fhShotRepeat` in `native/object.c`): used by the galleon's guns, head and propellers (`native/SB_ShipGun.c`, `native/SB_ShipHead.c`, `native/SB_Propelle.c`).
+
+## v2.1.0
 
 **Not run on an Android device yet.** The shared game code was played from start to finish at 240 FPS on PC.
 

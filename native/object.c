@@ -2122,6 +2122,9 @@ typedef struct FhHitHide {
     ObjHitsPriorityState* state[2];
     FhHitSet saved[2];
     int mode[2];
+    int delivered;     /* the callback was handed hits on this tick frame */
+    int wasEnabled;    /* own hits were on before the callback */
+    int wasSuppressed; /* own outgoing hits were suppressed before the callback */
 } FhHitHide;
 
 int gFhHitTickDelivery = 1;
@@ -2366,6 +2369,7 @@ static void fhHitDetectBegin(GameObject* obj, FhHitHide* hide) {
     }
     hide->mode[0] = 0;
     hide->mode[1] = 0;
+    hide->delivered = 0;
     if (obj->anim.romDefNo == 0 || obj->anim.romDefNo == 0x1f) {
         /* The player's callback only closes the swing that landed (suppressOutgoingHits, which hit window it was).
          * That has to happen on the drawn frame of the hit: a tick later the swing has already hit a second time, and
@@ -2378,6 +2382,58 @@ static void fhHitDetectBegin(GameObject* obj, FhHitHide* hide) {
     }
     fhHitDetectBeginState(own, hide, 0);
     fhHitDetectBeginState(child, hide, 1);
+    if (own != NULL && hide->mode[0] == 2) {
+        hide->delivered = own->priorityHitCount != 0 || own->lastHitObject != 0;
+        hide->wasEnabled = (own->flags & OBJHITS_PRIORITY_STATE_ENABLED) != 0;
+        hide->wasSuppressed = own->suppressOutgoingHits != 0;
+    }
+}
+
+/* A shot that switches itself off (or frees itself) in its hitDetect callback hits once at 60. Here the callback
+ * hears of the hit on the next tick frame, after that frame's ObjHits_Update has already recorded the same shot a
+ * second time, so every shot counted twice. The other side got the real report in this frame's update pass, so what
+ * was recorded this frame is dropped everywhere. */
+static void fhHitDropRepeat(GameObject* obj, FhHitHide* hide) {
+    ObjHitsPriorityState* own = hide->state[0];
+    GameObject** objects;
+    FhHitAcc* acc;
+    int first;
+    int end;
+    int i;
+    if (hide->mode[0] != 2 || !hide->delivered) {
+        return;
+    }
+    if (!(obj->objectFlags & OBJECT_FLAG_FREED) &&
+        !(hide->wasEnabled && (own->flags & OBJHITS_PRIORITY_STATE_ENABLED) == 0) &&
+        !(!hide->wasSuppressed && own->suppressOutgoingHits != 0)) {
+        return;
+    }
+    objects = ObjList_GetObjects(&first, &end);
+    for (i = 0; i < end; i++) {
+        ObjHitsPriorityState* st;
+        FhHitSet live;
+        if (objects[i] == NULL || objects[i] == obj) {
+            continue;
+        }
+        st = (ObjHitsPriorityState*)objects[i]->anim.hitReactState;
+        if (st == NULL || st == own || (st->priorityHitCount == 0 && st->lastHitObject == 0)) {
+            continue;
+        }
+        fhHitSetSnapshot(&live, st);
+        fhHitSetForget(&live, (uintptr_t)obj);
+        fhHitSetStore(&live, st);
+    }
+    for (i = 0; i < sFhHitAccCount; i++) {
+        /* not delivered yet this tick frame: it still holds the real report */
+        if (sFhHitAcc[i].deliverTick == gFhTickNo) {
+            fhHitSetForget(&sFhHitAcc[i].hitDetect, (uintptr_t)obj);
+        }
+    }
+    acc = fhHitAccFind(own, 0);
+    if (acc != NULL) {
+        acc->hitDetect.count = 0;
+        acc->hitDetect.lastHitObject = 0;
+    }
 }
 
 /* After the callback the reports of this drawn frame go back, for the next update to collect. */
@@ -2396,6 +2452,44 @@ static void fhHitDetectEnd(FhHitHide* hide) {
             fhHitSetStore(&hide->saved[slot], st);
         }
     }
+}
+
+/* True while obj hit something whose report its hitDetect callback has not been handed yet (above 60 fps only).
+ * At 60 the callback has always run before the next update, so a shot's update must not end the shot first. */
+int fhHitPending(GameObject* obj) {
+    FhHitAcc* acc;
+    if (!gFhHighRate || !gFhHitTickDelivery || obj->anim.hitReactState == NULL) {
+        return 0;
+    }
+    acc = fhHitAccFind((ObjHitsPriorityState*)obj->anim.hitReactState, 0);
+    return acc != NULL && (acc->hitDetect.count != 0 || acc->hitDetect.lastHitObject != 0);
+}
+
+/* Above 60 fps: true when this shot already counted against this target. A spent shot lives 50 more ticks at most,
+ * so the same pointer inside that window is the same shot. */
+#define FH_SHOT_NOTE_COUNT 16
+#define FH_SHOT_WINDOW_TICKS 50
+int fhShotRepeat(GameObject* target, GameObject* shot) {
+    static struct {
+        GameObject* target;
+        GameObject* shot;
+        u32 tick;
+    } notes[FH_SHOT_NOTE_COUNT];
+    static int next;
+    int i;
+    if (!gFhHighRate || shot == NULL) {
+        return 0;
+    }
+    for (i = 0; i < FH_SHOT_NOTE_COUNT; i++) {
+        if (notes[i].target == target && notes[i].shot == shot && gFhTickNo - notes[i].tick < FH_SHOT_WINDOW_TICKS) {
+            return 1;
+        }
+    }
+    notes[next].target = target;
+    notes[next].shot = shot;
+    notes[next].tick = gFhTickNo;
+    next = (next + 1) % FH_SHOT_NOTE_COUNT;
+    return 0;
 }
 
 void Obj_UpdateObject(GameObject* obj) {
@@ -3432,6 +3526,7 @@ void Obj_UpdateAllObjects(u8 flags) {
                 }
                 if (fhHide) {
                     fhHitDetectEnd(&fhHitHide);
+                    fhHitDropRepeat((GameObject*)obj3, &fhHitHide);
                 }
                 Obj_GetWorldPosition((GameObject*)obj3, &((GameObject*)obj3)->anim.worldPosX,
                                      &((GameObject*)obj3)->anim.worldPosY, &((GameObject*)obj3)->anim.worldPosZ);
@@ -3471,6 +3566,7 @@ void Obj_UpdateAllObjects(u8 flags) {
                 } while (0);
                 if (fhHide) {
                     fhHitDetectEnd(&fhHitHide);
+                    fhHitDropRepeat((GameObject*)child, &fhHitHide);
                 }
             }
         }

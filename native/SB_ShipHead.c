@@ -57,6 +57,8 @@ int SB_ShipHead_getObjectTypeId(void) {
     return 0x1;
 }
 
+int fhShotRepeat(GameObject* target, GameObject* shot);
+
 void SB_ShipHead_free(GameObject* obj) {
     objFreeObjectType(obj, SB_SHIP_HEAD_OBJECT_GROUP);
 }
@@ -165,7 +167,7 @@ void SB_ShipHead_update(GameObject* obj) {
     }
     if ((SB_GALLEON_VTBL(galleon)->getPhase(galleon) >= 2) && (object->userData2 <= 0) &&
         (((u32)(galleonPhase - 3) <= 1 || (galleonPhase == 5))) && (ObjHits_GetPriorityHit(obj, &hit, 0, 0) != 0) &&
-        (hit->anim.romDefNo != SB_FIREBALL_OBJECT_ID)) {
+        (hit->anim.romDefNo != SB_FIREBALL_OBJECT_ID) && !fhShotRepeat(obj, hit)) {
         Obj_SetModelColorFadeRecursive(obj, 0xf, 200, 0, 0, 1);
         Sfx_PlayFromObject(obj, SFXTRIG_wp_gcfir1_c_37);
         state->health -= 1;

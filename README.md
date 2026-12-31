@@ -1,4 +1,4 @@
-# Pocket-Hollow v2.1.2 — Open Source Files
+# Pocket-Hollow v2.1.3 — Open Source Files
 
 Contains the Android launcher sources (`android/`) and all 367 modified native C/C++/header port files (`native/`), plus the native `CMakeLists.txt`.
 
@@ -7,7 +7,16 @@ All in-game options live in the PDA menu: press `L3 + R3` together (or the gear 
 ## About 90 and 120 FPS
 90 and 120 FPS are now options in the GRAPHICS tab (60 is the default). They need more power and make the device hotter, and slower devices may not hold them. The earlier 120 FPS build was shelved for those reasons; this version makes it a choice.
 
-## What's New in v2.1.2
+## What's New in v2.1.3
+
+**Not run on an Android device yet.** The same fixes are in the PC version (Thornhollow 1.3.1). Only 90 and 120 FPS are affected; 60 is unchanged.
+
+- **Game running a little too fast** (`native/pi_videoinit.c`): with uneven frame times, rounding to the target frame time added up. The extra time is now given back as half a frame.
+- **Screen shake ending early** (`native/camera.c`): a sample could land on the wave's zero crossing and end the shake. It now ends when the wave has died down.
+- **Tails twitching** (`native/model.c`, `fhChainFollowOrigin`): tail joints missed most of the moves of the world's origin between map blocks.
+- **Test of Observation** (`native/ECSH_Shrine.c`): the urn shuffle now steps once per tick, so the pauses have their original length.
+
+## v2.1.2
 
 **Not run on an Android device yet, only simulated.** It is only active in voiced cutscenes, below about 45 FPS, with the 60 FPS setting.
 

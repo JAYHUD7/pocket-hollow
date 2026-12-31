@@ -349,9 +349,11 @@ void Camera_UpdateShakeAndFarPlane(void) {
         phaseScale = 65535.0f * camera->shakeFrequency;
         sinePhase = (3.1415927f * (phaseScale * shakeTime)) / 32768.0f;
         camera->shakeOffsetY = camera->shakeAmplitude * expTerm * mathCosf(sinePhase);
-        /* The shake ends when a sample lands near zero. More frames mean more samples near the wave's zero crossings,
-         * which would end it early: test once per tick, as at 60. */
-        if (FH_TICK() && (camera->shakeOffsetY < 0.1f) && (camera->shakeOffsetY > -0.1f)) {
+        /* The shake ends when a sample lands near zero. Above 60 fps the samples can sit right on the wave's zero
+         * crossings (a shake that starts in the middle of a tick), which ended it after a tick or two. Go by how far the
+         * wave has died down instead: the 60 fps samples of Earthquake's 10 Hz wave never fall below half of it. */
+        if (gFhHighRate ? (FH_TICK() && camera->shakeAmplitude * expTerm < 0.15f && camera->shakeAmplitude * expTerm > -0.15f)
+                        : ((camera->shakeOffsetY < 0.1f) && (camera->shakeOffsetY > -0.1f))) {
             camera->shakeOffsetY = 0.0f;
             camera->shakeMode = -1;
         }

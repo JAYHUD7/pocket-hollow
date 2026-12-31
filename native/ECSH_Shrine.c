@@ -553,7 +553,9 @@ void ecshShrine_update(GameObject* obj) {
                 if (state->animTimer < 0.0f) {
                     state->animTimer = 0.0f;
                 }
-            } else {
+            } else if (FH_TICK() || state->animState == 5) {
+                /* one step per tick: above 60 the pause between two shuffles was only half as long
+                 * (5 is the guess, its timer already counts real time) */
                 switch (state->animState) {
                 case 8:
                     state->animState = 2;

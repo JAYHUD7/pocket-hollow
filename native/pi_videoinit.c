@@ -430,7 +430,14 @@ void waitNextFrame(void) {
                 timeDelta = 2.0f * target;
                 sFhTimeDebt -= target;
             } else if (sFhTimeDebt < -0.5f * target) {
-                sFhTimeDebt = -0.5f * target;
+                if (target < 1.0f) {
+                    /* Above 60, uneven frames (one long, some short) rounded up here again and again and the game
+                     * ran up to a tenth too fast. Give the time back as one half frame instead of forgetting it. */
+                    timeDelta = 0.5f * target;
+                    sFhTimeDebt += 0.5f * target;
+                } else {
+                    sFhTimeDebt = -0.5f * target;
+                }
             }
             if (target == 1.0f) {
 #ifdef __ANDROID__

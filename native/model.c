@@ -1043,6 +1043,35 @@ static FhChainBend* fhChainBends(ObjModelChainEntry* entry)
     return (FhChainBend*)(entry->nodes + entry->nodeCount + 1);
 }
 
+/* The world's origin moves when the player enters another map block, and the game says so for one drawn frame only
+ * (gMapSavedPlayerOffset). Steps run once per tick, so above 60 they missed most of these moves and the tail whipped
+ * towards a point a whole block away. The origin the nodes were stored in is kept behind the bends instead, and the
+ * nodes follow on whichever frame it changes. */
+typedef struct FhChainOrigin
+{
+    f32 x;
+    f32 z;
+} FhChainOrigin;
+
+static void fhChainFollowOrigin(ObjModelChainEntry* entry, int first)
+{
+    FhChainOrigin* origin = (FhChainOrigin*)(fhChainBends(entry) + entry->nodeCount);
+    const f32 dx = origin->x - playerMapOffsetX;
+    const f32 dz = origin->z - playerMapOffsetZ;
+    int i;
+
+    if (!first && (dx != 0.0f || dz != 0.0f))
+    {
+        for (i = 0; i < entry->nodeCount + 1; i++)
+        {
+            entry->nodes[i].pos.x += dx;
+            entry->nodes[i].pos.z += dz;
+        }
+    }
+    origin->x = playerMapOffsetX;
+    origin->z = playerMapOffsetZ;
+}
+
 static void fhChainStoreBend(ObjModelChainEntry* entry, int joint, const Vec* axis, f32 angle)
 {
     FhChainBend* bend = &fhChainBends(entry)[joint];
@@ -1186,6 +1215,9 @@ static void modelChainUpdateNodes(ObjModel* model, ModelFileHeader* file, ObjMod
     int idx;
     MtxPtr m;
     f32 dot;
+    /* above 60 the nodes already moved with the origin, see fhChainFollowOrigin */
+    const f32 savedX = gFhHighRate ? playerMapOffsetX : gMapSavedPlayerOffsetX;
+    const f32 savedZ = gFhHighRate ? playerMapOffsetZ : gMapSavedPlayerOffsetZ;
 
     idx = ((ModelBone*)file->jointData)[entry->desc->jointIndices[0]].parent;
     PSMTXCopy(modelGetBoneMtx(model, idx), tmp);
@@ -1194,10 +1226,10 @@ static void modelChainUpdateNodes(ObjModel* model, ModelFileHeader* file, ObjMod
     {
         nextIdx = entry->desc->jointIndices[i];
         PSMTXMultVec(tmp, &entry->nodes[i - 1].localOffset, &out);
-        target.x = entry->nodes[i].pos.x + entry->nodes[i].posDelta.x + gMapSavedPlayerOffsetX -
+        target.x = entry->nodes[i].pos.x + entry->nodes[i].posDelta.x + savedX -
                    playerMapOffsetX;
         target.y = entry->nodes[i].pos.y + entry->nodes[i].posDelta.y;
-        target.z = entry->nodes[i].pos.z + entry->nodes[i].posDelta.z + gMapSavedPlayerOffsetZ -
+        target.z = entry->nodes[i].pos.z + entry->nodes[i].posDelta.z + savedZ -
                    playerMapOffsetZ;
         work.x = entry->nodes[i - 1].localOffset.x;
         work.y = entry->nodes[i - 1].localOffset.y;
@@ -1250,10 +1282,10 @@ static void modelChainUpdateNodes(ObjModel* model, ModelFileHeader* file, ObjMod
             m = modelGetBoneMtx(model, nextIdx);
         }
         entry->nodes[i].posDelta.x =
-            work.x - (gMapSavedPlayerOffsetX + entry->nodes[i].pos.x - playerMapOffsetX);
+            work.x - (savedX + entry->nodes[i].pos.x - playerMapOffsetX);
         entry->nodes[i].posDelta.y = work.y - entry->nodes[i].pos.y;
         entry->nodes[i].posDelta.z =
-            work.z - (gMapSavedPlayerOffsetZ + entry->nodes[i].pos.z - playerMapOffsetZ);
+            work.z - (savedZ + entry->nodes[i].pos.z - playerMapOffsetZ);
         entry->nodes[i].pos.x = work.x;
         entry->nodes[i].pos.y = work.y;
         entry->nodes[i].pos.z = work.z;
@@ -1366,6 +1398,7 @@ void ObjModelChain_Update(ObjModel* model, ModelFileHeader* file, ObjModelChain*
             {
                 modelChainInitNodesFromJoints(model, file, &chain->entries[i]);
             }
+            fhChainFollowOrigin(&chain->entries[i], first || !gFhHighRate);
             if (gFhHighRate)
             {
                 ObjModelChainEntry* entry = &chain->entries[i];
@@ -1456,8 +1489,8 @@ ObjModelChain* ObjModelChain_Alloc(void* models, int count)
         state->entries[i].desc = p[i];
         state->entries[i].nodeCount = p[i]->nodeCount;
         state->entries[i].nodes = mmAlloc((state->entries[i].nodeCount + 1) * sizeof(ObjModelChainNode) +
-                                                state->entries[i].nodeCount * sizeof(FhChainBend), 0x1a, 0);
-        memset(fhChainBends(&state->entries[i]), 0, state->entries[i].nodeCount * sizeof(FhChainBend));
+                                                state->entries[i].nodeCount * sizeof(FhChainBend) + sizeof(FhChainOrigin), 0x1a, 0);
+        memset(fhChainBends(&state->entries[i]), 0, state->entries[i].nodeCount * sizeof(FhChainBend) + sizeof(FhChainOrigin));
     }
     state->stiffness = 0.12f;
     state->damping = 0.675f;

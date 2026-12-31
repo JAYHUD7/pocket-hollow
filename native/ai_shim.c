@@ -161,6 +161,17 @@ static void aiPumpStream(void) {
 void AIInit(u8* stack) { (void)stack; }
 void AIReset(void) { AIStopDMA(); }
 
+static int sStreamSerial;
+/* How much of the running voice stream has really been played, in 60ths of a second. Returns a number that is different
+ * for every stream, 0 when none is playing. */
+int fhAIVoiceClock(float* ticks) {
+  int left;
+  if (sStreamPlayState != AI_STREAM_START || sStreamData == NULL || sStreamOutput == NULL) return 0;
+  left = (int)(sStreamDataOffset / AI_STREAM_BLOCK_SIZE) * AI_STREAM_BLOCK_FRAMES - SDL_GetAudioStreamQueued(sStreamOutput) / 4;
+  *ticks = left > 0 ? (float)left * 60.0f / (float)AI_STREAM_SAMPLE_RATE : 0.0f;
+  return sStreamSerial;
+}
+
 int fhAIPrepareStream(void* fileInfoPtr) {
   DVDFileInfo* fileInfo = fileInfoPtr;
   u8* data;
@@ -188,6 +199,7 @@ int fhAIPrepareStream(void* fileInfoPtr) {
   sStreamData = data;
   sStreamDataLength = fileInfo->length;
   sStreamDataOffset = 0;
+  if (++sStreamSerial <= 0) sStreamSerial = 1;
   sStreamSampleCount = 0;
   sStreamHistLeft1 = 0;
   sStreamHistLeft2 = 0;

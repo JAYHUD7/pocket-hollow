@@ -333,6 +333,61 @@ void gxDisableGpuHangRecovery(void) {
 
 char sThreadStateAttrSuspendFormat[] = "thread: state=%d attr=%d suspend=%d\n";
 
+#ifdef __ANDROID__
+/* Slow phones, voiced cutscenes only. The voice plays in real time, but below about 45 fps the picture falls behind it:
+ * finished frames wait in line before they are shown (a few frames, which is long at 20 fps), and time is rounded away
+ * when the speed jumps up and down. Compares the game time since the voice started with how much of the voice has really
+ * been played, and returns up to one extra tick for this frame. Phones that hold their frame rate never get any. */
+extern int fhAIVoiceClock(f32* ticks);
+int getCurSeqNo(void);
+static f32 sFhTicksDropped = 0.0f; /* part of a tick thrown away when a frame snaps to 60 fps */
+static f32 fhVoiceCatchUp(f32 dt) {
+    static int sVoice = 0;
+    static int sCatching = 0;
+    static int sBaseSet = 0;
+    static f32 sGame = 0.0f, sBase = 0.0f, sAverage = 1.0f;
+    f32 played = 0.0f;
+    f32 lead, behind, extra = 0.0f;
+    const int voice = fhAIVoiceClock(&played);
+
+    sAverage += (dt - sAverage) * 0.1f;
+    if (voice == 0 || voice != sVoice) {
+        sVoice = voice;
+        sGame = 0.0f;
+        sBase = 0.0f;
+        sBaseSet = 0;
+        sCatching = 0;
+        return 0.0f;
+    }
+    sGame += dt - sFhTicksDropped;
+    if (!sBaseSet) {
+        /* the sound device takes a first gulp of the voice; that is not the picture being late */
+        if (played < 12.0f) return 0.0f;
+        sBase = played - sGame;
+        if (sBase < 0.0f) sBase = 0.0f;
+        if (sBase > 6.0f) sBase = 6.0f;
+        sBaseSet = 1;
+    }
+    if (getCurSeqNo() == 0 || fhConfigFrameLimit() >= 90 || sAverage < 1.3f) {
+        sCatching = 0;
+        return 0.0f;
+    }
+    lead = 3.0f * (sAverage - 1.0f); /* frames waiting to be shown */
+    if (lead > 8.0f) lead = 8.0f;
+    behind = played - sBase + lead - sGame;
+    if (behind > 600.0f) return 0.0f;
+    if (behind > 3.0f) sCatching = 1;
+    else if (behind < 1.0f) sCatching = 0;
+    if (sCatching) {
+        extra = behind < 1.0f ? behind : 1.0f;
+        if (dt + extra > 6.0f) extra = 6.0f - dt;
+        if (extra < 0.0f) extra = 0.0f;
+        sGame += extra;
+    }
+    return extra;
+}
+#endif
+
 void waitNextFrame(void) {
     int lvl;
     f32 dt;
@@ -378,6 +433,9 @@ void waitNextFrame(void) {
                 sFhTimeDebt = -0.5f * target;
             }
             if (target == 1.0f) {
+#ifdef __ANDROID__
+                sFhTicksDropped = gFrameStepRemainder;
+#endif
                 gFrameStepRemainder = 0.0f;
             }
         }
@@ -386,6 +444,12 @@ void waitNextFrame(void) {
         extern void fhDumpNearbyObjects(void);
         fhDumpNearbyObjects();
     }
+#ifdef __ANDROID__
+    if (timeDelta > 0.0f) {
+        timeDelta += fhVoiceCatchUp(timeDelta);
+    }
+    sFhTicksDropped = 0.0f;
+#endif
     dt = timeDelta;
     if (dt > 0.1f) {
         oneOverTimeDelta = 1.0f / dt;

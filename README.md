@@ -1,4 +1,4 @@
-# Pocket-Hollow v2.1.1 — Open Source Files
+# Pocket-Hollow v2.1.2 — Open Source Files
 
 Contains the Android launcher sources (`android/`) and all 367 modified native C/C++/header port files (`native/`), plus the native `CMakeLists.txt`.
 
@@ -7,7 +7,13 @@ All in-game options live in the PDA menu: press `L3 + R3` together (or the gear 
 ## About 90 and 120 FPS
 90 and 120 FPS are now options in the GRAPHICS tab (60 is the default). They need more power and make the device hotter, and slower devices may not hold them. The earlier 120 FPS build was shelved for those reasons; this version makes it a choice.
 
-## What's New in v2.1.1
+## What's New in v2.1.2
+
+**Not run on an Android device yet, only simulated.** It is only active in voiced cutscenes, below about 45 FPS, with the 60 FPS setting.
+
+- **Voices ahead of the animation on slow devices** (`native/pi_videoinit.c`, `fhVoiceCatchUp`): `fhAIVoiceClock` in `native/ai_shim.c` reports how much of the voice has really played. When the picture falls behind it, each frame gets up to one extra tick until they match again.
+
+## v2.1.1
 
 **Confirmed on PC, not run on an Android device yet.** Only 90 and 120 FPS are affected; 60 is unchanged.
 
